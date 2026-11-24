@@ -1,0 +1,5 @@
+# Saltos de línea LF en el repositorio y en la copia de trabajo (las imágenes se construyen en Linux)
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.woff2 binary

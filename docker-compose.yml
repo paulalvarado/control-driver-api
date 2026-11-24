@@ -1,0 +1,25 @@
+# Solo desarrollo. En producción, Dokploy construye el Dockerfile con el target "prod".
+services:
+  api:
+    build:
+      context: .
+      target: dev
+    env_file: .env
+    ports:
+      - "3000:3000"
+      - "4983:4983" # drizzle studio
+    volumes:
+      - ./data:/data # SQLite de desarrollo
+      - ./drizzle:/app/drizzle # las migraciones generadas vuelven al host
+    develop:
+      watch:
+        - action: sync
+          path: ./src
+          target: /app/src
+        - action: sync
+          path: ./tests
+          target: /app/tests
+        - action: rebuild
+          path: package.json
+        - action: rebuild
+          path: package-lock.json
