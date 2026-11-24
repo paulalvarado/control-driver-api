@@ -20,6 +20,11 @@ const esquemaAjustes = z.object({
   fuelLowPercent: z.number().int().min(0).max(100).optional(),
   quietHours: z.object({ enabled: z.boolean(), start: zHora, end: zHora }).optional(),
   notificationTypes: z.record(z.string(), z.boolean()).optional(),
+  /** Lista completa de tutoriales vistos (id@versión); [] los reinicia. */
+  tutorialsSeen: z
+    .array(z.string().regex(/^[a-z0-9-]{1,40}@\d{1,3}$/))
+    .max(100)
+    .optional(),
 });
 
 /** Relación entre los campos del cuerpo y las claves guardadas. */
@@ -60,6 +65,7 @@ export function rutasAjustes(db: Db) {
       ][]) {
         if (cambios[campo] !== undefined) guardarAjuste(db, clave, cambios[campo]);
       }
+      if (cambios.tutorialsSeen) guardarAjuste(db, 'tutorials_seen', [...new Set(cambios.tutorialsSeen)]);
       if (cambios.notificationTypes) {
         guardarAjuste(db, 'notification_types', {
           ...ajustesPublicos(db).notificationTypes,

@@ -23,6 +23,8 @@ export const AJUSTES_POR_DEFECTO = {
   fuel_low_percent: 25,
   /** Franja sin push: las alertas se guardan pero no se envían al teléfono. */
   quiet_hours: { enabled: true, start: '22:00', end: '06:00' },
+  /** Tutoriales guiados ya vistos (id@versión): no se abren solos otra vez en ningún dispositivo. */
+  tutorials_seen: [] as string[],
   /** Tipos de notificación activos. */
   notification_types: {
     debt_due: true,
@@ -77,6 +79,7 @@ export function ajustesPublicos(db: Db) {
     debtReminderDays: leerAjuste<number[]>(db, 'debt_reminder_days'),
     walletLowCents: leerAjuste<number>(db, 'wallet_low_cents'),
     fuelLowPercent: leerAjuste<number>(db, 'fuel_low_percent'),
+    tutorialsSeen: leerAjuste<string[]>(db, 'tutorials_seen'),
     quietHours: {
       ...AJUSTES_POR_DEFECTO.quiet_hours,
       ...leerAjuste<Partial<typeof AJUSTES_POR_DEFECTO.quiet_hours>>(db, 'quiet_hours'),

@@ -144,3 +144,14 @@ describe('metas', () => {
     expect(body.data.workDays).toEqual([1, 2, 3, 4, 5]);
   });
 });
+
+describe('tutoriales guiados', () => {
+  it('guarda y reinicia los tutoriales vistos', async () => {
+    const { pedir } = await sesionDePrueba();
+    expect((await pedir('GET', '/settings')).body.data.tutorialsSeen).toEqual([]);
+    const guardado = await pedir('PATCH', '/settings', { tutorialsSeen: ['inicio@1', 'jornada@1', 'inicio@1'] });
+    expect(guardado.body.data.tutorialsSeen).toEqual(['inicio@1', 'jornada@1']);
+    expect((await pedir('PATCH', '/settings', { tutorialsSeen: ['<script>'] })).status).toBe(400);
+    expect((await pedir('PATCH', '/settings', { tutorialsSeen: [] })).body.data.tutorialsSeen).toEqual([]);
+  });
+});
