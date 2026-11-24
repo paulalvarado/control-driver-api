@@ -44,6 +44,14 @@ const CATEGORIAS: NewCategory[] = [
     color: '#94A3B8',
     isSystem: true,
   },
+  {
+    kind: 'income',
+    scope: 'personal',
+    name: 'Cobro de deudas',
+    icon: 'hand-coins',
+    color: '#94A3B8',
+    isSystem: true,
+  },
   { kind: 'income', scope: 'personal', name: 'Ajuste de saldo', icon: 'scale', color: '#64748B', isSystem: true },
   { kind: 'expense', scope: 'personal', name: 'Ajuste de saldo', icon: 'scale', color: '#64748B', isSystem: true },
 ];

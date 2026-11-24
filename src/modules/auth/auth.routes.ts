@@ -1,5 +1,5 @@
 /**
- * Rutas /api/v1/auth: login, logout, logout-all y me.
+ * Rutas /api/v1/auth: login, logout, logout-all, me y token de dispositivo.
  */
 import { Hono } from 'hono';
 import type { Db } from '../../db/client.js';
@@ -25,6 +25,10 @@ export const limitadorLogin = crearLimitador({ maximo: 5, ventanaMs: 15 * 60 * 1
  * - POST /logout       → borra la cookie de este dispositivo.
  * - POST /logout-all   → invalida las sesiones de todos los dispositivos (requiere sesión).
  * - GET  /me           → usuario de la sesión actual (requiere sesión).
+ * - POST /device-token → token para el envío nativo de la app Android (requiere sesión). El
+ *   servicio de ubicación usa HTTP nativo (Android frena las peticiones del WebView en segundo
+ *   plano) y no comparte la cookie: manda este token como `Authorization: Bearer`. Caduca como la
+ *   sesión y "Cerrar sesión en todos los dispositivos" lo invalida.
  *
  * @param db Cliente de base de datos (se inyecta para poder usar una BD en memoria en pruebas).
  */
@@ -50,5 +54,6 @@ export function rutasAuth(db: Db) {
       borrarCookieSesion(c);
       return c.json({ data: { ok: true } });
     })
-    .get('/me', sesion, (c) => c.json({ data: { username: c.get('sesion').sub } }));
+    .get('/me', sesion, (c) => c.json({ data: { username: c.get('sesion').sub } }))
+    .post('/device-token', sesion, async (c) => c.json({ data: { token: await crearToken(db) } }));
 }

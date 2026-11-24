@@ -8,6 +8,7 @@ import { cors } from 'hono/cors';
 import { secureHeaders } from 'hono/secure-headers';
 import { env } from './config/env.js';
 import type { Db } from './db/client.js';
+import { ejecutarAlertasDiarias, ejecutarAlertasFrecuentes } from './jobs/alertas.job.js';
 import { logger } from './lib/logger.js';
 import { requerirSesion } from './middlewares/auth.js';
 import { manejarError, noEncontradoHandler } from './middlewares/error-handler.js';
@@ -17,10 +18,15 @@ import { rutasAuth } from './modules/auth/auth.routes.js';
 import { rutasRespaldos } from './modules/backups/backups.routes.js';
 import { rutasCategorias } from './modules/categories/categories.routes.js';
 import { rutasDashboard } from './modules/dashboard/dashboard.routes.js';
+import { rutasDeudas } from './modules/debts/debts.routes.js';
 import { rutasMetas } from './modules/goals/goals.routes.js';
 import { rutasHealth } from './modules/health/health.routes.js';
+import { rutasNotificaciones, rutasPush } from './modules/notifications/notifications.routes.js';
+import { rutasReportes } from './modules/reports/reports.routes.js';
 import { rutasAjustes } from './modules/settings/settings.routes.js';
 import { rutasMovimientos } from './modules/transactions/transactions.routes.js';
+import { rutasRepostajes, rutasVehiculo } from './modules/vehicles/vehicles.routes.js';
+import { rutasEnVivo, rutasTrabajo } from './modules/work/work.routes.js';
 
 /** Cualquier sub-aplicación Hono de un módulo (con su propio esquema de rutas). */
 type ModuloRutas = Parameters<Hono['route']>[1];
@@ -36,7 +42,7 @@ export function crearApp({ db, sqlite }: { db: Db; sqlite: BetterSqlite3.Databas
       origin: env.APP_URL,
       credentials: true,
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowHeaders: ['Content-Type'],
+      allowHeaders: ['Content-Type', 'Authorization'],
       maxAge: 600,
     }),
   );
@@ -65,7 +71,30 @@ export function crearApp({ db, sqlite }: { db: Db; sqlite: BetterSqlite3.Databas
     .route('/categories', protegida(rutasCategorias(db)))
     .route('/transactions', protegida(rutasMovimientos(db)))
     .route('/settings', protegida(rutasAjustes(db)))
-    .route('/backups', protegida(rutasRespaldos(sqlite)));
+    .route('/backups', protegida(rutasRespaldos(sqlite)))
+    .route('/vehicle', protegida(rutasVehiculo(db)))
+    .route('/refuels', protegida(rutasRepostajes(db)))
+    .route('/work', protegida(rutasTrabajo(db)))
+    .route('/live', protegida(rutasEnVivo()))
+    .route('/debts', protegida(rutasDeudas(db)))
+    .route('/notifications', protegida(rutasNotificaciones(db)))
+    .route('/push', protegida(rutasPush(db)))
+    .route('/reports', protegida(rutasReportes(db)))
+    // Ejecución manual de los jobs de alertas (útil para probar sin esperar al cron).
+    .route(
+      '/jobs',
+      protegida(
+        new Hono()
+          .post('/daily', async (c) => {
+            await ejecutarAlertasDiarias(db);
+            return c.json({ data: { ok: true } });
+          })
+          .post('/frequent', async (c) => {
+            await ejecutarAlertasFrecuentes(db);
+            return c.json({ data: { ok: true } });
+          }),
+      ),
+    );
 
   app.route('/api/v1', v1);
   app.notFound(noEncontradoHandler);

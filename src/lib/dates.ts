@@ -140,3 +140,12 @@ export function sumarQuincenas(fecha: string, n: number): string {
   for (let i = 0; i < n; i++) resultado = siguienteQuincena(resultado);
   return resultado;
 }
+
+/**
+ * Fecha contable (YYYY-MM-DD en APP_TIMEZONE) de un instante ISO.
+ *
+ * @example fechaDeInstante('2026-11-24T03:30:00Z') → '2026-11-23' en El Salvador (UTC−6)
+ */
+export function fechaDeInstante(instante: string, zona: string = env.APP_TIMEZONE): string {
+  return hoy(zona, new Date(instante));
+}

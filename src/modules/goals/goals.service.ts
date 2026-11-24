@@ -192,3 +192,38 @@ export function resumenDeMetas(db: Db, fecha: string = hoy()) {
     totals: { today: totalHoy, month: totalMes },
   };
 }
+
+/** Pagos por mes según la frecuencia de una deuda. */
+const PAGOS_POR_MES: Record<string, number> = {
+  weekly: 52 / 12,
+  biweekly: 26 / 12,
+  semimonthly: 2,
+  monthly: 1,
+  single: 0,
+};
+
+/**
+ * Meta mensual sugerida: cuotas de deudas del mes + promedio de gastos personales de los
+ * últimos 3 meses completos (lo que la ganancia del trabajo tiene que cubrir).
+ *
+ * @param deudas Deudas activas que debo, con su cuota y frecuencia.
+ */
+export function metaSugerida(
+  db: Db,
+  deudas: readonly { installmentCents: number | null; balanceCents: number; frequency: string }[],
+  fecha: string = hoy(),
+) {
+  const cuotas = Math.round(
+    deudas.reduce(
+      (s, d) => s + Math.min(d.installmentCents ?? 0, d.balanceCents) * (PAGOS_POR_MES[d.frequency] ?? 1),
+      0,
+    ),
+  );
+  const inicioMes = `${mesDe(fecha)}-01`;
+  const desde = `${mesDe(sumarDias(inicioMes, -85))}-01`;
+  const porDia = totalesPorDia(db, desde, sumarDias(inicioMes, -1));
+  const personales = sumarTotales(porDia, desde, sumarDias(inicioMes, -1)).personalExpenseCents;
+  const meses = new Set([...porDia.keys()].map(mesDe)).size;
+  const promedioPersonal = meses > 0 ? Math.round(personales / meses) : 0;
+  return { debtsCents: cuotas, personalAverageCents: promedioPersonal, suggestedCents: cuotas + promedioPersonal };
+}

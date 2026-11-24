@@ -80,6 +80,27 @@ export function validarMovimiento(db: Db, datos: DatosCrearMovimiento): DatosCre
   return { ...datos, toAccountId: null };
 }
 
+/** Origen de los movimientos que se gestionan desde su módulo (no desde la lista de movimientos). */
+const ORIGEN_GESTIONADO: Partial<Record<Transaction['source'], string>> = {
+  debt_payment: 'Este movimiento es un pago de deuda: VERBO desde la deuda',
+  trip: 'Este movimiento es de un viaje: VERBO desde el viaje',
+  refuel: 'Este movimiento es un repostaje: VERBO desde Gasolina',
+};
+
+/** Lanza 409 si el movimiento pertenece a una deuda, un viaje o un repostaje. */
+function exigirEditable(origen: Transaction['source'], verbo: string) {
+  const mensaje = ORIGEN_GESTIONADO[origen];
+  if (mensaje) throw conflicto(mensaje.replace('VERBO', verbo));
+}
+
+/**
+ * Borrado lógico sin validaciones, para los módulos que generan movimientos (viajes,
+ * repostajes, deudas) al anular su propio registro.
+ */
+export function eliminarMovimientoDeSistema(db: Db, id: number) {
+  db.update(transactions).set({ deletedAt: new Date().toISOString() }).where(eq(transactions.id, id)).run();
+}
+
 /** Devuelve un movimiento vigente con sus nombres, o lanza 404. */
 export function obtenerMovimiento(db: Db, id: number) {
   const fila = consultaDetalle(db)
@@ -165,7 +186,7 @@ export function actualizarMovimiento(db: Db, id: number, cambios: DatosActualiza
     .where(and(eq(transactions.id, id), isNull(transactions.deletedAt)))
     .get();
   if (!actual) throw noEncontrado('El movimiento no existe');
-  if (actual.source === 'debt_payment') throw conflicto('Este movimiento es un pago de deuda: edítalo desde la deuda');
+  exigirEditable(actual.source, 'edítalo');
 
   const combinado = validarMovimiento(db, {
     type: cambios.type ?? actual.type,
@@ -189,7 +210,7 @@ export function actualizarMovimiento(db: Db, id: number, cambios: DatosActualiza
  */
 export function eliminarMovimiento(db: Db, id: number) {
   const actual = obtenerMovimiento(db, id);
-  if (actual.source === 'debt_payment') throw conflicto('Este movimiento es un pago de deuda: anúlalo desde la deuda');
+  exigirEditable(actual.source, 'anúlalo');
   db.update(transactions).set({ deletedAt: new Date().toISOString() }).where(eq(transactions.id, id)).run();
 }
 

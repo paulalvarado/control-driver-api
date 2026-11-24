@@ -8,6 +8,13 @@
       "when": 1795481871617,
       "tag": "0000_inicial",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1795485179836,
+      "tag": "0001_conduccion_deudas_avisos",
+      "breakpoints": true
     }
   ]
 }

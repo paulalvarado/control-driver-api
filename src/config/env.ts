@@ -31,9 +31,19 @@ const esquema = z.object({
   JWT_SECRET: z.string().min(32, 'Usa al menos 32 caracteres aleatorios'),
   SESSION_DAYS: z.coerce.number().int().positive().default(30),
 
+  // Push (cuenta de servicio de Firebase): opcional; sin ella los avisos solo quedan en la app.
+  FIREBASE_PROJECT_ID: z.string().optional(),
+  FIREBASE_CLIENT_EMAIL: z.string().optional(),
+  FIREBASE_PRIVATE_KEY: z.preprocess(sinComillas, z.string().optional()),
+
   // Jobs programados
+  ALERTS_CRON: z.string().default('0 8 * * *'),
+  FREQUENT_ALERTS_CRON: z.string().default('*/15 * * * *'),
   BACKUP_CRON: z.string().default('0 3 * * *'),
   BACKUP_RETENTION_DAYS: z.coerce.number().int().positive().default(30),
+
+  // Rastreo
+  LOCATION_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
 });
 
 /** Configuración ya validada y tipada. */

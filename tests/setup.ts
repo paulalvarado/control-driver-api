@@ -16,3 +16,6 @@ process.env.ADMIN_USERNAME = 'admin';
 process.env.ADMIN_PASSWORD_HASH = hashSync(CONTRASENA_PRUEBA, { memoryCost: 19456, timeCost: 2, parallelism: 1 });
 process.env.JWT_SECRET = 'secreto-de-pruebas-con-mas-de-32-caracteres';
 // Sin servicios externos en las pruebas (push llegará en la fase 4).
+delete process.env.FIREBASE_PROJECT_ID;
+delete process.env.FIREBASE_CLIENT_EMAIL;
+delete process.env.FIREBASE_PRIVATE_KEY;

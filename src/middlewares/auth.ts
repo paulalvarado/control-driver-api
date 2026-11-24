@@ -21,11 +21,14 @@ export interface VariablesSesion {
 /** Exige una sesión válida y la renueva (sesión deslizante) si ya tiene más de un día. */
 export function requerirSesion(db: Db) {
   return createMiddleware<{ Variables: VariablesSesion }>(async (c, next) => {
-    const token = getCookie(c, NOMBRE_COOKIE);
+    // Cookie httpOnly (navegador y WebView) o, para el envío nativo de Android, Authorization: Bearer.
+    const deCookie = getCookie(c, NOMBRE_COOKIE);
+    const cabecera = c.req.header('authorization');
+    const token = deCookie ?? (cabecera?.startsWith('Bearer ') ? cabecera.slice(7).trim() : undefined);
     const carga = token ? await verificarToken(db, token) : null;
     if (!carga) throw noAutorizado();
 
-    if (debeRenovarse(carga)) escribirCookieSesion(c, await crearToken(db));
+    if (deCookie && debeRenovarse(carga)) escribirCookieSesion(c, await crearToken(db));
 
     c.set('sesion', carga);
     await next();
