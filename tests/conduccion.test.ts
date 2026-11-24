@@ -221,3 +221,21 @@ describe('token de dispositivo', () => {
     expect(sinToken.status).toBe(401);
   });
 });
+
+describe('fechas locales en reportes', () => {
+  it('un repostaje de la noche (ya otro día en UTC) cuenta en su día local', async () => {
+    const { pedir, efectivo } = await preparar();
+    await pedir('PUT', '/vehicle', { name: 'Corolla', tankCapacityMl: 45_000, estimatedMPerL: 12_000 });
+    // 21:00 del 23-nov en El Salvador = 03:00 del 24-nov UTC.
+    await pedir('POST', '/refuels', {
+      clientId: 'repostaje-noche',
+      filledAt: '2026-11-24T03:00:00.000Z',
+      amountCents: 1_500,
+      pricePerGallonCents: 400,
+      accountId: efectivo,
+    });
+    const r = await pedir('GET', '/reports?from=2026-11-23&to=2026-11-23');
+    expect(r.body.data.fuel.spentCents).toBe(1_500);
+    expect(r.body.data.totals.workExpenseCents).toBe(1_500);
+  });
+});

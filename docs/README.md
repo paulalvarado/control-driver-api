@@ -16,7 +16,7 @@ Las migraciones y los datos iniciales (categorías, cuentas Efectivo y Billetera
 
 ## Variables del `.env`
 
-`NODE_ENV`, `PORT`, `APP_URL`, `API_URL`, `COOKIE_DOMAIN`, `APP_TIMEZONE` (`America/El_Salvador`), `DATABASE_PATH`, `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH` (entre comillas simples), `JWT_SECRET`, `SESSION_DAYS`, `BACKUP_CRON`, `BACKUP_RETENTION_DAYS`. En producción las mismas, en el panel *Environment* de Dokploy.
+`NODE_ENV`, `PORT`, `APP_URL`, `API_URL`, `COOKIE_DOMAIN`, `APP_TIMEZONE` (`America/El_Salvador`), `DATABASE_PATH`, `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH` (entre comillas simples), `JWT_SECRET`, `SESSION_DAYS`, `FIREBASE_PROJECT_ID` / `FIREBASE_CLIENT_EMAIL` / `FIREBASE_PRIVATE_KEY` (opcionales, push), `ALERTS_CRON`, `FREQUENT_ALERTS_CRON`, `BACKUP_CRON`, `BACKUP_RETENTION_DAYS`, `LOCATION_RETENTION_DAYS`. En producción las mismas, en el panel *Environment* de Dokploy.
 
 ## Estructura
 
@@ -42,8 +42,29 @@ src/
 | `/accounts` (CRUD) · `POST /accounts/:id/adjust` | Cuentas; el arqueo de una billetera de plataforma registra la diferencia como "Comisión inDriver" |
 | `/categories` (CRUD) | Categorías con `scope` |
 | `/transactions` (CRUD, filtros, restaurar) | Movimientos |
-| `GET/PATCH /settings` | `workDays`, `defaultCommissionBp` |
+| `GET/PATCH /settings` | Días de trabajo, comisión sugerida, hora del recordatorio, umbrales, silencio, tipos de aviso |
 | `/backups` | Respaldos de SQLite |
+| `POST /auth/device-token` | Token (JWT) para el envío nativo de puntos desde Android (`Authorization: Bearer`) |
+| `GET/PUT /vehicle` · `POST /vehicle/level` | Vehículo, rendimiento, costo por km, tanque estimado, ajuste manual |
+| `POST /refuels` · `DELETE /refuels/:id` | Repostajes (crean/anulan su gasto en *Gasolina*) |
+| `GET /work/current` | Jornada activa con resumen, viaje activo y último punto |
+| `POST /work/shifts/start` · `POST /work/shifts/:clientId/end` · `GET /work/shifts[/:clientId]` | Modo trabajo (idempotente por `clientId`) |
+| `POST /work/trips/start` · `/:clientId/end` · `/:clientId/cancel` · `/manual` · `GET /work/trips` · `PATCH/DELETE /work/trips/:id` | Viajes; al terminar crean ingreso y comisión |
+| `POST /work/locations/batch` | Lote de hasta 500 puntos GPS (idempotente) |
+| `GET /live` | SSE: `position`, `shift`, `trip`, `ping` |
+| `/debts` | Deudas, pagos, proyección (portado de financial-control) |
+| `GET /goals/suggestion` | Meta sugerida (cuotas + gastos personales promedio) |
+| `/notifications` · `/push` | Centro de avisos y dispositivos push (`platform` web/android) |
+| `GET /reports` · `GET /reports/export.csv` | Reporte del rango y CSV |
+| `POST /jobs/daily` · `POST /jobs/frequent` | Ejecutar los jobs de alertas a mano |
+
+## Jobs
+
+| Job | Cuándo | Qué hace |
+|-----|--------|----------|
+| alertas-diarias | `ALERTS_CRON` (08:00) | Cuotas por vencer, resumen semanal (lunes) y mensual (día 1) |
+| alertas-frecuentes | `FREQUENT_ALERTS_CRON` (cada 15 min) | Meta del día (a la hora configurada), meta cumplida, saldo inDriver bajo, tanque bajo |
+| respaldo | `BACKUP_CRON` (03:00) | Purga puntos GPS de más de `LOCATION_RETENTION_DAYS` y respalda SQLite |
 
 ## Regla de ganancia neta
 

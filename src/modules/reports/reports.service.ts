@@ -7,7 +7,7 @@ import { and, asc, between, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 import type { Db } from '../../db/client.js';
 import { accounts, categories, refuels, shifts, transactions, trips } from '../../db/schema/index.js';
-import { finDeMes, mesDe, sumarDias } from '../../lib/dates.js';
+import { fechaDeInstante, finDeMes, mesDe, sumarDias } from '../../lib/dates.js';
 import { mlAGalones } from '../../lib/fuel.js';
 import { diaIso, metaDelDia } from '../../lib/goals.js';
 import { metaDelMes, sumarTotales, totalesPorDia } from '../goals/goals.service.js';
@@ -105,15 +105,28 @@ function billetera(db: Db, desde: string, hasta: string) {
   return { rechargesCents: recargas?.total ?? 0, commissionsCents: comisiones?.total ?? 0 };
 }
 
+/**
+ * Rango UTC amplio (un día extra a cada lado) para instantes que se filtran luego por su fecha
+ * LOCAL: una jornada o repostaje de la noche en El Salvador ya es el día siguiente en UTC.
+ */
+function rangoAmplio(desde: string, hasta: string): [string, string] {
+  return [`${sumarDias(desde, -1)}T00:00:00.000Z`, `${sumarDias(hasta, 1)}T23:59:59.999Z`];
+}
+
+/** true si la fecha local del instante cae en [desde, hasta]. */
+const enRango = (instante: string, desde: string, hasta: string) => {
+  const fecha = fechaDeInstante(instante);
+  return fecha >= desde && fecha <= hasta;
+};
+
 /** Rendimiento de las jornadas terminadas en el rango. */
 function rendimientoJornadas(db: Db, desde: string, hasta: string, netoCentavos: number) {
   const lista = db
     .select({ startedAt: shifts.startedAt, endedAt: shifts.endedAt, distanceM: shifts.distanceM })
     .from(shifts)
-    .where(
-      and(isNotNull(shifts.endedAt), between(shifts.startedAt, `${desde}T00:00:00.000Z`, `${hasta}T23:59:59.999Z`)),
-    )
-    .all();
+    .where(and(isNotNull(shifts.endedAt), between(shifts.startedAt, ...rangoAmplio(desde, hasta))))
+    .all()
+    .filter((j) => enRango(j.startedAt, desde, hasta));
   const minutos = lista.reduce(
     (s, j) => s + Math.max(0, (Date.parse(j.endedAt as string) - Date.parse(j.startedAt)) / 60_000),
     0,
@@ -167,11 +180,10 @@ export function reporte(db: Db, desde: string, hasta: string) {
       fullTank: refuels.fullTank,
     })
     .from(refuels)
-    .where(
-      and(isNull(refuels.deletedAt), between(refuels.filledAt, `${desde}T00:00:00.000Z`, `${hasta}T23:59:59.999Z`)),
-    )
+    .where(and(isNull(refuels.deletedAt), between(refuels.filledAt, ...rangoAmplio(desde, hasta))))
     .orderBy(asc(refuels.filledAt))
     .all()
+    .filter((r) => enRango(r.filledAt, desde, hasta))
     .map((r) => ({ ...r, gallons: Number(mlAGalones(r.volumeMl).toFixed(2)) }));
 
   const origenes = db
