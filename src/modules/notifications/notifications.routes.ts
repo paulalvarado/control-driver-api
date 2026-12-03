@@ -1,7 +1,7 @@
 /**
  * Rutas /api/v1/notifications (historial) y /api/v1/push (dispositivos y prueba de envío).
  */
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { Db } from '../../db/client.js';
@@ -10,6 +10,7 @@ import { noEncontrado } from '../../lib/errors.js';
 import { pushConfigurado } from '../../lib/fcm.js';
 import { zBooleanoQuery, zParamId } from '../../lib/schemas.js';
 import { validar } from '../../lib/validation.js';
+import { type EntornoSesion, uidDe } from '../../middlewares/auth.js';
 import {
   contarNoLeidas,
   listarNotificaciones,
@@ -24,21 +25,21 @@ import {
  * - POST /read-all       → marcar todas leídas
  */
 export function rutasNotificaciones(db: Db) {
-  return new Hono()
+  return new Hono<EntornoSesion>()
     .get('/', validar('query', z.object({ unread: zBooleanoQuery })), (c) =>
       c.json({
         data: {
-          items: listarNotificaciones(db, { soloNoLeidas: c.req.valid('query').unread }),
-          unreadCount: contarNoLeidas(db),
+          items: listarNotificaciones(db, uidDe(c), { soloNoLeidas: c.req.valid('query').unread }),
+          unreadCount: contarNoLeidas(db, uidDe(c)),
         },
       }),
     )
     .post('/read-all', (c) => {
-      marcarTodasLeidas(db);
+      marcarTodasLeidas(db, uidDe(c));
       return c.json({ data: { ok: true } });
     })
     .post('/:id/read', validar('param', zParamId), (c) => {
-      marcarLeida(db, c.req.valid('param').id);
+      marcarLeida(db, uidDe(c), c.req.valid('param').id);
       return c.json({ data: { ok: true } });
     });
 }
@@ -53,13 +54,14 @@ const esquemaDispositivo = z.object({
 
 /**
  * - GET    /status       → `{ configured }`: si la API puede enviar push
- * - GET    /devices      → dispositivos registrados
- * - POST   /devices      → registra o refresca el token de este dispositivo
+ * - GET    /devices      → dispositivos registrados del usuario
+ * - POST   /devices      → registra o refresca el token de este dispositivo (si el teléfono estaba
+ *                          registrado con otra cuenta, pasa a la de esta sesión)
  * - DELETE /devices/:id  → revoca un dispositivo
- * - POST   /test         → envía una notificación de prueba a todos los dispositivos
+ * - POST   /test         → envía una notificación de prueba a los dispositivos del usuario
  */
 export function rutasPush(db: Db) {
-  return new Hono()
+  return new Hono<EntornoSesion>()
     .get('/status', (c) => c.json({ data: { configured: pushConfigurado() } }))
     .get('/devices', (c) =>
       c.json({
@@ -73,6 +75,7 @@ export function rutasPush(db: Db) {
             createdAt: pushDevices.createdAt,
           })
           .from(pushDevices)
+          .where(eq(pushDevices.userId, uidDe(c)))
           .orderBy(desc(pushDevices.lastSeenAt))
           .all(),
       }),
@@ -82,10 +85,10 @@ export function rutasPush(db: Db) {
       const ahora = new Date().toISOString();
       const dispositivo = db
         .insert(pushDevices)
-        .values({ fcmToken: token, label, platform })
+        .values({ userId: uidDe(c), fcmToken: token, label, platform })
         .onConflictDoUpdate({
           target: pushDevices.fcmToken,
-          set: { label, platform, lastSeenAt: ahora, active: true },
+          set: { userId: uidDe(c), label, platform, lastSeenAt: ahora, active: true },
         })
         .returning({ id: pushDevices.id, label: pushDevices.label, active: pushDevices.active })
         .get();
@@ -94,14 +97,14 @@ export function rutasPush(db: Db) {
     .delete('/devices/:id', validar('param', zParamId), (c) => {
       const borrado = db
         .delete(pushDevices)
-        .where(eq(pushDevices.id, c.req.valid('param').id))
+        .where(and(eq(pushDevices.id, c.req.valid('param').id), eq(pushDevices.userId, uidDe(c))))
         .returning()
         .get();
       if (!borrado) throw noEncontrado('El dispositivo no existe');
       return c.json({ data: { ok: true } });
     })
     .post('/test', async (c) => {
-      const aviso = await notificar(db, {
+      const aviso = await notificar(db, uidDe(c), {
         type: 'test',
         title: 'Notificaciones activas',
         body: 'Así te llegarán los avisos de Control Driver.',

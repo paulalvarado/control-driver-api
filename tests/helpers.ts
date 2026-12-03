@@ -43,6 +43,29 @@ export function postJson(ruta: string, cuerpo: unknown, cabeceras: Record<string
   });
 }
 
+/** Método HTTP de las peticiones de prueba. */
+export type Metodo = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+/**
+ * Cliente de pruebas que envía la cookie dada en cada petición a /api/v1{ruta}.
+ *
+ * @returns `pedir(metodo, ruta, cuerpo?)` → `{ status, body }`.
+ */
+export function clienteCon(app: ReturnType<typeof crearAppDePrueba>['app'], cookie: string) {
+  return async function pedir(metodo: Metodo, ruta: string, cuerpo?: unknown) {
+    const respuesta = await app.request(`http://localhost/api/v1${ruta}`, {
+      method: metodo,
+      headers: {
+        cookie,
+        origin: ORIGEN_APP,
+        ...(cuerpo !== undefined ? { 'content-type': 'application/json' } : {}),
+      },
+      body: cuerpo !== undefined ? JSON.stringify(cuerpo) : undefined,
+    });
+    return { status: respuesta.status, body: await leerJson(respuesta), headers: respuesta.headers };
+  };
+}
+
 /**
  * App de prueba con sesión iniciada y un cliente `pedir` que envía la cookie en cada petición.
  *
@@ -56,20 +79,7 @@ export async function sesionDePrueba() {
     postJson('/api/v1/auth/login', { username: 'admin', password: CONTRASENA_PRUEBA }),
   );
   const cookie = cookieDe(login);
-
-  /** Llama a /api/v1{ruta} con la sesión y devuelve estado y cuerpo. */
-  async function pedir(metodo: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', ruta: string, cuerpo?: unknown) {
-    const respuesta = await contexto.app.request(`http://localhost/api/v1${ruta}`, {
-      method: metodo,
-      headers: {
-        cookie,
-        origin: ORIGEN_APP,
-        ...(cuerpo !== undefined ? { 'content-type': 'application/json' } : {}),
-      },
-      body: cuerpo !== undefined ? JSON.stringify(cuerpo) : undefined,
-    });
-    return { status: respuesta.status, body: await leerJson(respuesta) };
-  }
+  const pedir = clienteCon(contexto.app, cookie);
 
   /** Id de una categoría sembrada por tipo y nombre. */
   async function categoria(kind: 'income' | 'expense', nombre: string): Promise<number> {
@@ -79,5 +89,21 @@ export async function sesionDePrueba() {
     return encontrada.id;
   }
 
-  return { ...contexto, cookie, pedir, categoria };
+  /**
+   * Registra un conductor nuevo con una invitación creada por el administrador.
+   *
+   * @returns Su cookie, su cliente `pedir` y sus datos.
+   */
+  async function nuevoConductor(username: string, password = 'clave-del-conductor-1') {
+    const invitacion = await pedir('POST', '/admin/invitations', { note: username });
+    const registro = await contexto.app.request(
+      postJson('/api/v1/auth/register', { code: invitacion.body.data.code, username, password }),
+    );
+    if (registro.status !== 201) throw new Error(`Registro fallido: ${registro.status}`);
+    const cookieConductor = cookieDe(registro);
+    const usuario = (await leerJson(registro)).data;
+    return { cookie: cookieConductor, pedir: clienteCon(contexto.app, cookieConductor), usuario, password };
+  }
+
+  return { ...contexto, cookie, pedir, categoria, nuevoConductor };
 }

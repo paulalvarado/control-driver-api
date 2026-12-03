@@ -5,6 +5,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { Db } from '../../db/client.js';
 import { validar } from '../../lib/validation.js';
+import { type EntornoSesion, uidDe } from '../../middlewares/auth.js';
 import { ajustesPublicos, guardarAjuste } from './settings.service.js';
 
 /** Hora `HH:MM` en 24 h. */
@@ -41,13 +42,15 @@ const CLAVES = {
  * - PATCH / → actualiza los enviados y devuelve todos
  */
 export function rutasAjustes(db: Db) {
-  return new Hono()
-    .get('/', (c) => c.json({ data: ajustesPublicos(db) }))
+  return new Hono<EntornoSesion>()
+    .get('/', (c) => c.json({ data: ajustesPublicos(db, uidDe(c)) }))
     .patch('/', validar('json', esquemaAjustes), (c) => {
+      const uid = uidDe(c);
       const cambios = c.req.valid('json');
       if (cambios.workDays) {
         guardarAjuste(
           db,
+          uid,
           'work_days',
           [...new Set(cambios.workDays)].sort((a, b) => a - b),
         );
@@ -55,6 +58,7 @@ export function rutasAjustes(db: Db) {
       if (cambios.debtReminderDays) {
         guardarAjuste(
           db,
+          uid,
           'debt_reminder_days',
           [...new Set(cambios.debtReminderDays)].sort((a, b) => b - a),
         );
@@ -63,15 +67,15 @@ export function rutasAjustes(db: Db) {
         keyof typeof CLAVES,
         (typeof CLAVES)[keyof typeof CLAVES],
       ][]) {
-        if (cambios[campo] !== undefined) guardarAjuste(db, clave, cambios[campo]);
+        if (cambios[campo] !== undefined) guardarAjuste(db, uid, clave, cambios[campo]);
       }
-      if (cambios.tutorialsSeen) guardarAjuste(db, 'tutorials_seen', [...new Set(cambios.tutorialsSeen)]);
+      if (cambios.tutorialsSeen) guardarAjuste(db, uid, 'tutorials_seen', [...new Set(cambios.tutorialsSeen)]);
       if (cambios.notificationTypes) {
-        guardarAjuste(db, 'notification_types', {
-          ...ajustesPublicos(db).notificationTypes,
+        guardarAjuste(db, uid, 'notification_types', {
+          ...ajustesPublicos(db, uid).notificationTypes,
           ...cambios.notificationTypes,
         });
       }
-      return c.json({ data: ajustesPublicos(db) });
+      return c.json({ data: ajustesPublicos(db, uid) });
     });
 }

@@ -1,5 +1,5 @@
 /**
- * Servicio de vehículo y combustible: vehículo activo, repostajes (cada uno es un gasto en
+ * Servicio de vehículo y combustible de cada usuario: vehículo activo, repostajes (cada uno es un gasto en
  * "Gasolina"), rendimiento real, costo por km y nivel estimado del tanque.
  *
  * La ganancia neta usa lo que realmente se pagó en gasolina (el gasto del repostaje). El costo
@@ -27,34 +27,41 @@ import { crearMovimiento, eliminarMovimientoDeSistema } from '../transactions/tr
 import { distanciaGpsEntre } from '../work/locations.service.js';
 import type { DatosRepostaje, DatosVehiculo } from './vehicles.schemas.js';
 
-/** Vehículo activo o null si todavía no se configuró. */
-export function vehiculoActivo(db: Db) {
-  return db.select().from(vehicles).where(eq(vehicles.active, true)).orderBy(desc(vehicles.id)).get() ?? null;
+/** Vehículo activo del usuario o null si todavía no se configuró. */
+export function vehiculoActivo(db: Db, uid: number) {
+  return (
+    db
+      .select()
+      .from(vehicles)
+      .where(and(eq(vehicles.userId, uid), eq(vehicles.active, true)))
+      .orderBy(desc(vehicles.id))
+      .get() ?? null
+  );
 }
 
 /** Vehículo activo o error 409 (hace falta para repostar). */
-function exigirVehiculo(db: Db) {
-  const vehiculo = vehiculoActivo(db);
+function exigirVehiculo(db: Db, uid: number) {
+  const vehiculo = vehiculoActivo(db, uid);
   if (!vehiculo) throw conflicto('Primero registra tu vehículo');
   return vehiculo;
 }
 
 /** Crea el vehículo (si no hay) o actualiza el activo. */
-export function guardarVehiculo(db: Db, datos: DatosVehiculo) {
-  const actual = vehiculoActivo(db);
+export function guardarVehiculo(db: Db, uid: number, datos: DatosVehiculo) {
+  const actual = vehiculoActivo(db, uid);
   if (actual) {
     db.update(vehicles).set(datos).where(eq(vehicles.id, actual.id)).run();
   } else {
     db.insert(vehicles)
-      .values({ ...datos, active: true })
+      .values({ ...datos, userId: uid, active: true })
       .run();
   }
-  return vehiculoActivo(db);
+  return vehiculoActivo(db, uid);
 }
 
 /** Ajuste manual del nivel del tanque ("tengo medio tanque"). */
-export function ajustarNivel(db: Db, nivelMl: number) {
-  const vehiculo = exigirVehiculo(db);
+export function ajustarNivel(db: Db, uid: number, nivelMl: number) {
+  const vehiculo = exigirVehiculo(db, uid);
   if (nivelMl > vehiculo.tankCapacityMl) throw errorValidacion('El nivel supera la capacidad del tanque');
   db.update(vehicles)
     .set({ fuelLevelMl: nivelMl, fuelLevelSetAt: new Date().toISOString() })
@@ -63,19 +70,29 @@ export function ajustarNivel(db: Db, nivelMl: number) {
 }
 
 /** Repostajes vigentes, del más reciente al más antiguo. */
-export function listarRepostajes(db: Db, limite = 50) {
-  return db.select().from(refuels).where(isNull(refuels.deletedAt)).orderBy(desc(refuels.filledAt)).limit(limite).all();
+export function listarRepostajes(db: Db, uid: number, limite = 50) {
+  return db
+    .select()
+    .from(refuels)
+    .where(and(eq(refuels.userId, uid), isNull(refuels.deletedAt)))
+    .orderBy(desc(refuels.filledAt))
+    .limit(limite)
+    .all();
 }
 
 /**
  * Registra un repostaje y su gasto en "Gasolina" (idempotente por `clientId`).
  */
-export function registrarRepostaje(db: Db, datos: DatosRepostaje) {
-  const existente = db.select().from(refuels).where(eq(refuels.clientId, datos.clientId)).get();
+export function registrarRepostaje(db: Db, uid: number, datos: DatosRepostaje) {
+  const existente = db
+    .select()
+    .from(refuels)
+    .where(and(eq(refuels.userId, uid), eq(refuels.clientId, datos.clientId)))
+    .get();
   if (existente) return existente;
 
-  const vehiculo = exigirVehiculo(db);
-  const categoriaId = categoriaPorNombre(db, 'expense', 'Gasolina');
+  const vehiculo = exigirVehiculo(db, uid);
+  const categoriaId = categoriaPorNombre(db, uid, 'expense', 'Gasolina');
   if (!categoriaId) throw errorValidacion('No existe la categoría "Gasolina"');
   const filledAt = datos.filledAt ?? new Date().toISOString();
   const volumen = datos.volumeMl ?? volumenComprado(datos.amountCents, datos.pricePerGallonCents);
@@ -83,6 +100,7 @@ export function registrarRepostaje(db: Db, datos: DatosRepostaje) {
   return db.transaction(() => {
     const gasto = crearMovimiento(
       db,
+      uid,
       {
         type: 'expense',
         amountCents: datos.amountCents,
@@ -97,6 +115,7 @@ export function registrarRepostaje(db: Db, datos: DatosRepostaje) {
     return db
       .insert(refuels)
       .values({
+        userId: uid,
         clientId: datos.clientId,
         vehicleId: vehiculo.id,
         transactionId: gasto.id,
@@ -116,15 +135,15 @@ export function registrarRepostaje(db: Db, datos: DatosRepostaje) {
 }
 
 /** Elimina (lógico) un repostaje y su gasto. */
-export function eliminarRepostaje(db: Db, id: number) {
+export function eliminarRepostaje(db: Db, uid: number, id: number) {
   const repostaje = db
     .select()
     .from(refuels)
-    .where(and(eq(refuels.id, id), isNull(refuels.deletedAt)))
+    .where(and(eq(refuels.id, id), eq(refuels.userId, uid), isNull(refuels.deletedAt)))
     .get();
   if (!repostaje) throw noEncontrado('El repostaje no existe');
   db.transaction(() => {
-    if (repostaje.transactionId) eliminarMovimientoDeSistema(db, repostaje.transactionId);
+    if (repostaje.transactionId) eliminarMovimientoDeSistema(db, uid, repostaje.transactionId);
     db.update(refuels).set({ deletedAt: new Date().toISOString() }).where(eq(refuels.id, id)).run();
   });
 }
@@ -133,25 +152,30 @@ export function eliminarRepostaje(db: Db, id: number) {
  * Parámetros vigentes de consumo: rendimiento (real o estimado) y precio por litro. Los usan
  * los viajes y jornadas para estimar su costo de gasolina.
  */
-export function parametrosDeConsumo(db: Db) {
-  const vehiculo = vehiculoActivo(db);
-  const lista = db.select().from(refuels).where(isNull(refuels.deletedAt)).orderBy(asc(refuels.filledAt)).all();
-  const ciclos = ciclosDeRendimiento(lista, (desde, hasta) => distanciaGpsEntre(db, desde, hasta));
+export function parametrosDeConsumo(db: Db, uid: number) {
+  const vehiculo = vehiculoActivo(db, uid);
+  const lista = db
+    .select()
+    .from(refuels)
+    .where(and(eq(refuels.userId, uid), isNull(refuels.deletedAt)))
+    .orderBy(asc(refuels.filledAt))
+    .all();
+  const ciclos = ciclosDeRendimiento(lista, (desde, hasta) => distanciaGpsEntre(db, uid, desde, hasta));
   const rendimiento = rendimientoVigente(ciclos, vehiculo?.estimatedMPerL ?? 0);
   return { vehiculo, repostajes: lista, ciclos, rendimiento, centavosPorLitro: precioPorLitro(lista) };
 }
 
 /** Costo estimado de gasolina para una distancia, con los parámetros vigentes. */
-export function costoEstimado(db: Db, distanciaM: number) {
-  const p = parametrosDeConsumo(db);
+export function costoEstimado(db: Db, uid: number, distanciaM: number) {
+  const p = parametrosDeConsumo(db, uid);
   return costoDeDistancia(distanciaM, p.rendimiento.mPorL, p.centavosPorLitro);
 }
 
 /**
  * Estado completo de combustible para la pantalla de Gasolina y el dashboard.
  */
-export function estadoCombustible(db: Db) {
-  const p = parametrosDeConsumo(db);
+export function estadoCombustible(db: Db, uid: number) {
+  const p = parametrosDeConsumo(db, uid);
   const v = p.vehiculo;
   const ahora = new Date().toISOString();
   const nivelMl = v
@@ -160,7 +184,7 @@ export function estadoCombustible(db: Db) {
         repostajes: p.repostajes,
         ajusteManual: v.fuelLevelMl !== null && v.fuelLevelSetAt ? { ml: v.fuelLevelMl, en: v.fuelLevelSetAt } : null,
         mPorL: p.rendimiento.mPorL,
-        distanciaDesde: (instante) => distanciaGpsEntre(db, instante, ahora),
+        distanciaDesde: (instante) => distanciaGpsEntre(db, uid, instante, ahora),
       })
     : null;
 
@@ -183,6 +207,6 @@ export function estadoCombustible(db: Db) {
           rangeKm: nivelMl === null ? null : Math.round((nivelMl / 1000) * (p.rendimiento.mPorL / 1000)),
         }
       : null,
-    refuels: listarRepostajes(db, 20),
+    refuels: listarRepostajes(db, uid, 20),
   };
 }

@@ -16,7 +16,7 @@ Las migraciones y los datos iniciales (categorías, cuentas Efectivo y Billetera
 
 ## Variables del `.env`
 
-`NODE_ENV`, `PORT`, `APP_URL`, `API_URL`, `COOKIE_DOMAIN`, `APP_TIMEZONE` (`America/El_Salvador`), `DATABASE_PATH`, `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH` (entre comillas simples), `JWT_SECRET`, `SESSION_DAYS`, `FIREBASE_PROJECT_ID` / `FIREBASE_CLIENT_EMAIL` / `FIREBASE_PRIVATE_KEY` (opcionales, push), `ALERTS_CRON`, `FREQUENT_ALERTS_CRON`, `BACKUP_CRON`, `BACKUP_RETENTION_DAYS`, `LOCATION_RETENTION_DAYS`. En producción las mismas, en el panel *Environment* de Dokploy.
+`NODE_ENV`, `PORT`, `APP_URL`, `API_URL`, `COOKIE_DOMAIN`, `APP_TIMEZONE` (`America/El_Salvador`), `DATABASE_PATH`, `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH` (entre comillas simples; solo crean el administrador inicial, usuario 1), `JWT_SECRET`, `SESSION_DAYS`, `FIREBASE_PROJECT_ID` / `FIREBASE_CLIENT_EMAIL` / `FIREBASE_PRIVATE_KEY` (opcionales, push), `ALERTS_CRON`, `FREQUENT_ALERTS_CRON`, `BACKUP_CRON`, `BACKUP_RETENTION_DAYS`, `LOCATION_RETENTION_DAYS`. En producción las mismas, en el panel *Environment* de Dokploy.
 
 ## Estructura
 
@@ -24,9 +24,9 @@ Las migraciones y los datos iniciales (categorías, cuentas Efectivo y Billetera
 src/
 ├── app.ts / server.ts        ← app Hono y arranque (migraciones, seed, jobs)
 ├── config/env.ts             ← variables validadas con Zod
-├── db/schema/                ← accounts, categories (scope work|personal), transactions, monthly_goals, settings
+├── db/schema/                ← users e invitations (multiusuario, `user_id` en todo), accounts, categories (scope work|personal), transactions, monthly_goals, settings
 ├── lib/goals.ts              ← cálculo puro de metas y racha (con pruebas)
-├── modules/                  ← auth, accounts, categories, transactions, goals, dashboard, settings, backups, health
+├── modules/                  ← auth, users (admin), accounts, categories, transactions, goals, dashboard, settings, backups, health
 └── jobs/                     ← respaldo diario
 ```
 
@@ -35,7 +35,11 @@ src/
 | Ruta | Uso |
 |------|-----|
 | `GET /health` | Estado (público) |
-| `POST /auth/login`, `POST /auth/logout`, `POST /auth/logout-all`, `GET /auth/me` | Sesión |
+| `POST /auth/login`, `POST /auth/logout`, `POST /auth/logout-all`, `GET/PATCH /auth/me` | Sesión y nombre visible |
+| `POST /auth/register` | Registro con código de invitación (crea el conductor y siembra sus datos) |
+| `POST /auth/change-password` | Cambio de contraseña (también el obligatorio tras un restablecimiento: `403 PASSWORD_CHANGE_REQUIRED` en el resto) |
+| `GET /admin/users` · `PATCH /admin/users/:id` · `POST /admin/users/:id/reset-password` | Solo admin: conductores, activar/desactivar, contraseña temporal |
+| `GET/POST /admin/invitations` · `DELETE /admin/invitations/:id` | Solo admin: invitaciones de un solo uso |
 | `GET /dashboard` | Metas, totales de hoy y del mes, efectivo, saldo inDriver, últimos movimientos |
 | `GET /goals?date=` | Metas del día, semana y mes en ganancia neta, y racha |
 | `GET /goals/monthly?month=` · `PUT /goals/monthly` | Meta del mes (se hereda a los meses siguientes) |
@@ -43,7 +47,7 @@ src/
 | `/categories` (CRUD) | Categorías con `scope` |
 | `/transactions` (CRUD, filtros, restaurar) | Movimientos |
 | `GET/PATCH /settings` | Días de trabajo, comisión sugerida, hora del recordatorio, umbrales, silencio, tipos de aviso |
-| `/backups` | Respaldos de SQLite |
+| `/backups` | Respaldos de SQLite (solo admin) |
 | `POST /auth/device-token` | Token (JWT) para el envío nativo de puntos desde Android (`Authorization: Bearer`) |
 | `GET/PUT /vehicle` · `POST /vehicle/level` | Vehículo, rendimiento, costo por km, tanque estimado, ajuste manual |
 | `POST /refuels` · `DELETE /refuels/:id` | Repostajes (crean/anulan su gasto en *Gasolina*) |
@@ -56,7 +60,9 @@ src/
 | `GET /goals/suggestion` | Meta sugerida (cuotas + gastos personales promedio) |
 | `/notifications` · `/push` | Centro de avisos y dispositivos push (`platform` web/android) |
 | `GET /reports` · `GET /reports/export.csv` | Reporte del rango y CSV |
-| `POST /jobs/daily` · `POST /jobs/frequent` | Ejecutar los jobs de alertas a mano |
+| `POST /jobs/daily` · `POST /jobs/frequent` | Ejecutar los jobs de alertas a mano (del usuario de la sesión) |
+
+Todo lo que no es `/health`, `/auth/login` ni `/auth/register` exige sesión y filtra por el usuario de la sesión (D-033).
 
 ## Jobs
 

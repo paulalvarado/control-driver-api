@@ -1,6 +1,9 @@
 /**
  * Canal en memoria para el tiempo real (SSE). La API corre en un solo proceso, así que basta un
  * EventEmitter: los módulos publican y cada conexión SSE abierta se suscribe.
+ *
+ * Cada usuario tiene su propio canal (`u:<id>`): la posición de un conductor solo llega a las
+ * pantallas abiertas con su misma sesión.
  */
 import { EventEmitter } from 'node:events';
 
@@ -21,22 +24,25 @@ export type EventoEnVivo =
   | { tipo: 'trip'; datos: { clientId: string; estado: 'started' | 'completed' | 'cancelled' } };
 
 const emisor = new EventEmitter();
-// Cada pestaña abierta con el mapa es un suscriptor; un solo usuario no abrirá cientos.
+// Cada pestaña abierta con el mapa es un suscriptor; el límite es por canal (por usuario).
 emisor.setMaxListeners(50);
 
-/** Publica un evento para todas las conexiones en vivo. */
-export function publicar(evento: EventoEnVivo) {
-  emisor.emit('evento', evento);
+/** Nombre del canal de un usuario. */
+const canal = (uid: number) => `u:${uid}`;
+
+/** Publica un evento para las conexiones en vivo del usuario. */
+export function publicar(uid: number, evento: EventoEnVivo) {
+  emisor.emit(canal(uid), evento);
 }
 
 /**
- * Se suscribe a los eventos en vivo.
+ * Se suscribe a los eventos en vivo de un usuario.
  *
  * @returns Función para cancelar la suscripción (al cerrarse la conexión).
  */
-export function suscribir(alRecibir: (evento: EventoEnVivo) => void) {
-  emisor.on('evento', alRecibir);
+export function suscribir(uid: number, alRecibir: (evento: EventoEnVivo) => void) {
+  emisor.on(canal(uid), alRecibir);
   return () => {
-    emisor.off('evento', alRecibir);
+    emisor.off(canal(uid), alRecibir);
   };
 }

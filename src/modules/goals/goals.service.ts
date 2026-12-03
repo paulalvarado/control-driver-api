@@ -43,7 +43,7 @@ const totalesVacios = (): Totales => ({
 /**
  * Totales por fecha entre `desde` y `hasta` (incluidas). Solo devuelve fechas con movimientos.
  */
-export function totalesPorDia(db: Db, desde: string, hasta: string): Map<string, Totales> {
+export function totalesPorDia(db: Db, uid: number, desde: string, hasta: string): Map<string, Totales> {
   const suma = (tipo: 'income' | 'expense', ambito: 'work' | 'personal') =>
     sql<number>`COALESCE(SUM(CASE WHEN ${transactions.type} = ${tipo} AND ${categories.scope} = ${ambito} THEN ${transactions.amountCents} END), 0)`.mapWith(
       Number,
@@ -61,6 +61,7 @@ export function totalesPorDia(db: Db, desde: string, hasta: string): Map<string,
     .innerJoin(categories, eq(transactions.categoryId, categories.id))
     .where(
       and(
+        eq(transactions.userId, uid),
         isNull(transactions.deletedAt),
         ne(transactions.source, 'adjustment'),
         ne(transactions.type, 'transfer'),
@@ -104,11 +105,11 @@ export function sumarTotales(porDia: ReadonlyMap<string, Totales>, desde: string
  *
  * @returns `{ amountCents, inherited }`; 0 si nunca se configuró una meta.
  */
-export function metaDelMes(db: Db, mes: string) {
+export function metaDelMes(db: Db, uid: number, mes: string) {
   const fila = db
     .select()
     .from(monthlyGoals)
-    .where(lte(monthlyGoals.month, mes))
+    .where(and(eq(monthlyGoals.userId, uid), lte(monthlyGoals.month, mes)))
     .orderBy(desc(monthlyGoals.month))
     .limit(1)
     .get();
@@ -116,12 +117,15 @@ export function metaDelMes(db: Db, mes: string) {
 }
 
 /** Guarda (o reemplaza) la meta de un mes. */
-export function guardarMetaDelMes(db: Db, mes: string, amountCents: number) {
+export function guardarMetaDelMes(db: Db, uid: number, mes: string, amountCents: number) {
   db.insert(monthlyGoals)
-    .values({ month: mes, amountCents })
-    .onConflictDoUpdate({ target: monthlyGoals.month, set: { amountCents, updatedAt: new Date().toISOString() } })
+    .values({ userId: uid, month: mes, amountCents })
+    .onConflictDoUpdate({
+      target: [monthlyGoals.userId, monthlyGoals.month],
+      set: { amountCents, updatedAt: new Date().toISOString() },
+    })
     .run();
-  return metaDelMes(db, mes);
+  return metaDelMes(db, uid, mes);
 }
 
 /** Progreso de una meta. */
@@ -138,8 +142,8 @@ function progreso(targetCents: number, achievedCents: number) {
  * Resumen de metas para una fecha (por defecto hoy): día, semana, mes y racha, más los totales
  * de hoy y del mes.
  */
-export function resumenDeMetas(db: Db, fecha: string = hoy()) {
-  const diasTrabajo = leerAjuste<number[]>(db, 'work_days');
+export function resumenDeMetas(db: Db, uid: number, fecha: string = hoy()) {
+  const diasTrabajo = leerAjuste<number[]>(db, uid, 'work_days');
   const mes = mesDe(fecha);
   const inicioMes = `${mes}-01`;
   const semana = inicioDeSemana(fecha);
@@ -147,7 +151,7 @@ export function resumenDeMetas(db: Db, fecha: string = hoy()) {
   // Cache de metas mensuales (la racha y la semana pueden consultar varios meses).
   const cacheMetas = new Map<string, number>();
   const metaDeMes = (m: string) => {
-    if (!cacheMetas.has(m)) cacheMetas.set(m, metaDelMes(db, m).amountCents);
+    if (!cacheMetas.has(m)) cacheMetas.set(m, metaDelMes(db, uid, m).amountCents);
     return cacheMetas.get(m) as number;
   };
 
@@ -156,7 +160,7 @@ export function resumenDeMetas(db: Db, fecha: string = hoy()) {
   const desde = `${mesDe(sumarDias(fecha, -RACHA_MAX_DIAS))}-01`;
   const finSemana = sumarDias(semana, 6);
   const hasta = [finSemana, finDeMes(fecha)].sort().at(-1) as string; // fechas ISO: el orden de texto es cronológico
-  const porDia = totalesPorDia(db, desde, hasta);
+  const porDia = totalesPorDia(db, uid, desde, hasta);
 
   const totalHoy = sumarTotales(porDia, fecha, fecha);
   const totalMes = sumarTotales(porDia, inicioMes, finDeMes(fecha));
@@ -210,6 +214,7 @@ const PAGOS_POR_MES: Record<string, number> = {
  */
 export function metaSugerida(
   db: Db,
+  uid: number,
   deudas: readonly { installmentCents: number | null; balanceCents: number; frequency: string }[],
   fecha: string = hoy(),
 ) {
@@ -221,7 +226,7 @@ export function metaSugerida(
   );
   const inicioMes = `${mesDe(fecha)}-01`;
   const desde = `${mesDe(sumarDias(inicioMes, -85))}-01`;
-  const porDia = totalesPorDia(db, desde, sumarDias(inicioMes, -1));
+  const porDia = totalesPorDia(db, uid, desde, sumarDias(inicioMes, -1));
   const personales = sumarTotales(porDia, desde, sumarDias(inicioMes, -1)).personalExpenseCents;
   const meses = new Set([...porDia.keys()].map(mesDe)).size;
   const promedioPersonal = meses > 0 ? Math.round(personales / meses) : 0;

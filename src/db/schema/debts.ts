@@ -6,6 +6,7 @@ import { check, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-cor
 import { columnasBase } from './_columnas.js';
 import { accounts } from './accounts.js';
 import { transactions } from './transactions.js';
+import { refUsuario } from './users.js';
 
 export const DIRECCIONES_DEUDA = ['i_owe', 'owed_to_me'] as const;
 export const TIPOS_DEUDA = ['loan', 'credit_card', 'personal', 'mortgage', 'other'] as const;
@@ -21,6 +22,7 @@ export const debts = sqliteTable(
   'debts',
   {
     ...columnasBase,
+    userId: refUsuario(),
     name: text('name').notNull(),
     counterparty: text('counterparty'),
     direction: text('direction', { enum: DIRECCIONES_DEUDA }).notNull().default('i_owe'),
@@ -41,6 +43,7 @@ export const debts = sqliteTable(
     deletedAt: text('deleted_at'),
   },
   (t) => [
+    index('debts_user_idx').on(t.userId),
     check('debts_original_positive', sql`${t.originalAmountCents} > 0`),
     check('debts_balance_non_negative', sql`${t.balanceAtTrackingStartCents} >= 0`),
     check('debts_due_day_range', sql`${t.dueDay} IS NULL OR (${t.dueDay} BETWEEN 1 AND 31)`),

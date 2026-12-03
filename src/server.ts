@@ -18,8 +18,9 @@ import { purgarPuntos } from './modules/work/locations.service.js';
 aplicarMigraciones(db);
 logger.info('Migraciones al día');
 
-// 2. Datos iniciales (categorías, cuentas base y ajustes). Idempotente: producción queda lista
-//    sin entrar al contenedor.
+// 2. Administrador (desde el .env si todavía no tiene contraseña) y datos iniciales de cada
+//    usuario (categorías, cuentas base y ajustes). Idempotente: producción queda lista sin entrar
+//    al contenedor.
 sembrar(db);
 logger.info('Datos iniciales verificados');
 

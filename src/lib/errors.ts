@@ -9,6 +9,7 @@ export type CodigoError =
   | 'VALIDATION_ERROR'
   | 'UNAUTHORIZED'
   | 'FORBIDDEN'
+  | 'PASSWORD_CHANGE_REQUIRED'
   | 'NOT_FOUND'
   | 'CONFLICT'
   | 'TOO_MANY_REQUESTS'
@@ -33,6 +34,9 @@ export class AppError extends Error {
 export const noAutorizado = (mensaje = 'Sesión no válida o expirada') => new AppError(401, 'UNAUTHORIZED', mensaje);
 /** 403: la operación no está permitida (p. ej. origen no autorizado). */
 export const prohibido = (mensaje = 'Operación no permitida') => new AppError(403, 'FORBIDDEN', mensaje);
+/** 403: el usuario entró con una contraseña temporal y debe cambiarla antes de seguir. */
+export const cambioDeContrasenaRequerido = () =>
+  new AppError(403, 'PASSWORD_CHANGE_REQUIRED', 'Cambia tu contraseña temporal para continuar');
 /** 404: el recurso no existe. */
 export const noEncontrado = (mensaje = 'Recurso no encontrado') => new AppError(404, 'NOT_FOUND', mensaje);
 /** 409: la operación choca con el estado actual (p. ej. borrar una cuenta con movimientos). */

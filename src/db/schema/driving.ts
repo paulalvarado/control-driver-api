@@ -9,34 +9,41 @@
  * el `client_id` de su jornada y de su viaje, así no dependen del orden en que lleguen.
  */
 import { sql } from 'drizzle-orm';
-import { check, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { booleano, columnasBase } from './_columnas.js';
 import { transactions } from './transactions.js';
+import { refUsuario } from './users.js';
 
 /** Tipos de combustible. */
 export const TIPOS_COMBUSTIBLE = ['regular', 'special', 'diesel'] as const;
 
 /** Vehículo con el que se trabaja. Solo uno activo a la vez. */
-export const vehicles = sqliteTable('vehicles', {
-  ...columnasBase,
-  name: text('name').notNull(),
-  fuelType: text('fuel_type', { enum: TIPOS_COMBUSTIBLE }).notNull().default('regular'),
-  tankCapacityMl: integer('tank_capacity_ml').notNull(),
-  /** Rendimiento estimado inicial en metros por litro (se reemplaza por el real al medirlo). */
-  estimatedMPerL: integer('estimated_m_per_l').notNull(),
-  initialOdometerM: integer('initial_odometer_m'),
-  /** Nivel ajustado a mano ("medio tanque") y cuándo; sirve de ancla para estimar el tanque. */
-  fuelLevelMl: integer('fuel_level_ml'),
-  fuelLevelSetAt: text('fuel_level_set_at'),
-  active: booleano('active').notNull().default(true),
-});
+export const vehicles = sqliteTable(
+  'vehicles',
+  {
+    ...columnasBase,
+    userId: refUsuario(),
+    name: text('name').notNull(),
+    fuelType: text('fuel_type', { enum: TIPOS_COMBUSTIBLE }).notNull().default('regular'),
+    tankCapacityMl: integer('tank_capacity_ml').notNull(),
+    /** Rendimiento estimado inicial en metros por litro (se reemplaza por el real al medirlo). */
+    estimatedMPerL: integer('estimated_m_per_l').notNull(),
+    initialOdometerM: integer('initial_odometer_m'),
+    /** Nivel ajustado a mano ("medio tanque") y cuándo; sirve de ancla para estimar el tanque. */
+    fuelLevelMl: integer('fuel_level_ml'),
+    fuelLevelSetAt: text('fuel_level_set_at'),
+    active: booleano('active').notNull().default(true),
+  },
+  (t) => [index('vehicles_user_idx').on(t.userId)],
+);
 
 /** Repostajes de combustible. Cada uno genera un gasto en la categoría "Gasolina". */
 export const refuels = sqliteTable(
   'refuels',
   {
     ...columnasBase,
-    clientId: text('client_id').notNull().unique(),
+    userId: refUsuario(),
+    clientId: text('client_id').notNull(),
     vehicleId: integer('vehicle_id')
       .notNull()
       .references(() => vehicles.id, { onDelete: 'restrict' }),
@@ -54,7 +61,8 @@ export const refuels = sqliteTable(
     deletedAt: text('deleted_at'),
   },
   (t) => [
-    index('refuels_filled_idx').on(t.filledAt),
+    uniqueIndex('refuels_user_client_unique').on(t.userId, t.clientId),
+    index('refuels_user_filled_idx').on(t.userId, t.filledAt),
     check('refuels_volume_positive', sql`${t.volumeMl} > 0`),
     check('refuels_amount_positive', sql`${t.amountCents} > 0`),
   ],
@@ -65,7 +73,8 @@ export const shifts = sqliteTable(
   'shifts',
   {
     ...columnasBase,
-    clientId: text('client_id').notNull().unique(),
+    userId: refUsuario(),
+    clientId: text('client_id').notNull(),
     vehicleId: integer('vehicle_id').references(() => vehicles.id, { onDelete: 'set null' }),
     startedAt: text('started_at').notNull(),
     /** null = jornada activa (solo puede haber una). */
@@ -75,7 +84,10 @@ export const shifts = sqliteTable(
     /** Recorrido simplificado (polyline codificada) para dibujarlo sin cargar todos los puntos. */
     routePolyline: text('route_polyline'),
   },
-  (t) => [index('shifts_started_idx').on(t.startedAt)],
+  (t) => [
+    uniqueIndex('shifts_user_client_unique').on(t.userId, t.clientId),
+    index('shifts_user_started_idx').on(t.userId, t.startedAt),
+  ],
 );
 
 /** Plataformas de los viajes. */
@@ -90,7 +102,8 @@ export const trips = sqliteTable(
   'trips',
   {
     ...columnasBase,
-    clientId: text('client_id').notNull().unique(),
+    userId: refUsuario(),
+    clientId: text('client_id').notNull(),
     shiftClientId: text('shift_client_id'),
     platform: text('platform', { enum: PLATAFORMAS_VIAJE }).notNull().default('indriver'),
     status: text('status', { enum: ESTADOS_VIAJE }).notNull().default('active'),
@@ -121,7 +134,11 @@ export const trips = sqliteTable(
     notes: text('notes'),
     deletedAt: text('deleted_at'),
   },
-  (t) => [index('trips_date_idx').on(t.date), index('trips_shift_idx').on(t.shiftClientId)],
+  (t) => [
+    uniqueIndex('trips_user_client_unique').on(t.userId, t.clientId),
+    index('trips_user_date_idx').on(t.userId, t.date),
+    index('trips_user_shift_idx').on(t.userId, t.shiftClientId),
+  ],
 );
 
 /** Puntos GPS crudos (se purgan a los LOCATION_RETENTION_DAYS días). */
@@ -129,7 +146,8 @@ export const locationPoints = sqliteTable(
   'location_points',
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
-    clientId: text('client_id').notNull().unique(),
+    userId: refUsuario(),
+    clientId: text('client_id').notNull(),
     recordedAt: text('recorded_at').notNull(),
     latE7: integer('lat_e7').notNull(),
     lngE7: integer('lng_e7').notNull(),
@@ -142,9 +160,11 @@ export const locationPoints = sqliteTable(
     tripClientId: text('trip_client_id'),
   },
   (t) => [
+    uniqueIndex('location_points_user_client_unique').on(t.userId, t.clientId),
     index('location_points_recorded_idx').on(t.recordedAt),
-    index('location_points_shift_idx').on(t.shiftClientId, t.recordedAt),
-    index('location_points_trip_idx').on(t.tripClientId, t.recordedAt),
+    index('location_points_user_recorded_idx').on(t.userId, t.recordedAt),
+    index('location_points_user_shift_idx').on(t.userId, t.shiftClientId, t.recordedAt),
+    index('location_points_user_trip_idx').on(t.userId, t.tripClientId, t.recordedAt),
   ],
 );
 

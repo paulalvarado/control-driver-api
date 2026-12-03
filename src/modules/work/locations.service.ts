@@ -1,9 +1,9 @@
 /**
- * Consultas de puntos GPS: puntos de una jornada o viaje, distancia recorrida entre dos
+ * Consultas de puntos GPS de cada usuario: puntos de una jornada o viaje, distancia recorrida entre dos
  * instantes y purga de puntos antiguos. Solo lectura y borrado; la ingesta (que recalcula
  * jornadas y viajes) vive en work.service.ts.
  */
-import { asc, between, desc, eq, lt } from 'drizzle-orm';
+import { and, asc, between, desc, eq, lt } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { locationPoints } from '../../db/schema/index.js';
 import { distanciaRecorrido, filtrarRecorrido } from '../../lib/geo.js';
@@ -18,21 +18,21 @@ const columnasPunto = {
 };
 
 /** Puntos de una jornada, en orden. */
-export function puntosDeJornada(db: Db, shiftClientId: string) {
+export function puntosDeJornada(db: Db, uid: number, shiftClientId: string) {
   return db
     .select(columnasPunto)
     .from(locationPoints)
-    .where(eq(locationPoints.shiftClientId, shiftClientId))
+    .where(and(eq(locationPoints.userId, uid), eq(locationPoints.shiftClientId, shiftClientId)))
     .orderBy(asc(locationPoints.recordedAt))
     .all();
 }
 
 /** Puntos de un viaje, en orden. */
-export function puntosDeViaje(db: Db, tripClientId: string) {
+export function puntosDeViaje(db: Db, uid: number, tripClientId: string) {
   return db
     .select(columnasPunto)
     .from(locationPoints)
-    .where(eq(locationPoints.tripClientId, tripClientId))
+    .where(and(eq(locationPoints.userId, uid), eq(locationPoints.tripClientId, tripClientId)))
     .orderBy(asc(locationPoints.recordedAt))
     .all();
 }
@@ -41,11 +41,11 @@ export function puntosDeViaje(db: Db, tripClientId: string) {
  * Distancia recorrida (m) según el GPS entre dos instantes, sumando cada jornada por separado
  * (no se une el último punto de una jornada con el primero de la siguiente).
  */
-export function distanciaGpsEntre(db: Db, desde: string, hasta: string): number {
+export function distanciaGpsEntre(db: Db, uid: number, desde: string, hasta: string): number {
   const puntos = db
     .select(columnasPunto)
     .from(locationPoints)
-    .where(between(locationPoints.recordedAt, desde, hasta))
+    .where(and(eq(locationPoints.userId, uid), between(locationPoints.recordedAt, desde, hasta)))
     .orderBy(asc(locationPoints.recordedAt))
     .all();
   const porJornada = new Map<string, typeof puntos>();
@@ -59,13 +59,18 @@ export function distanciaGpsEntre(db: Db, desde: string, hasta: string): number 
   return total;
 }
 
-/** Último punto registrado (para el mapa en vivo). */
-export function ultimoPunto(db: Db, shiftClientId?: string) {
+/** Último punto registrado del usuario (para el mapa en vivo). */
+export function ultimoPunto(db: Db, uid: number, shiftClientId?: string) {
   return (
     db
       .select()
       .from(locationPoints)
-      .where(shiftClientId ? eq(locationPoints.shiftClientId, shiftClientId) : undefined)
+      .where(
+        and(
+          eq(locationPoints.userId, uid),
+          shiftClientId ? eq(locationPoints.shiftClientId, shiftClientId) : undefined,
+        ),
+      )
       .orderBy(desc(locationPoints.recordedAt))
       .limit(1)
       .get() ?? null
@@ -73,7 +78,8 @@ export function ultimoPunto(db: Db, shiftClientId?: string) {
 }
 
 /**
- * Borra los puntos crudos anteriores a `dias` días. Los recorridos simplificados de jornadas y
+ * Borra los puntos crudos anteriores a `dias` días, de todos los usuarios (la retención es la
+ * misma para todos). Los recorridos simplificados de jornadas y
  * viajes se conservan.
  *
  * @returns Cantidad de puntos borrados.

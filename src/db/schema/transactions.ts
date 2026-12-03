@@ -6,6 +6,7 @@ import { check, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-cor
 import { columnasBase } from './_columnas.js';
 import { accounts } from './accounts.js';
 import { categories } from './categories.js';
+import { refUsuario } from './users.js';
 
 /** Tipos de movimiento. */
 export const TIPOS_MOVIMIENTO = ['income', 'expense', 'transfer'] as const;
@@ -27,6 +28,7 @@ export const transactions = sqliteTable(
   'transactions',
   {
     ...columnasBase,
+    userId: refUsuario(),
     type: text('type', { enum: TIPOS_MOVIMIENTO }).notNull(),
     amountCents: integer('amount_cents').notNull(),
     accountId: integer('account_id')
@@ -41,7 +43,7 @@ export const transactions = sqliteTable(
     deletedAt: text('deleted_at'),
   },
   (t) => [
-    index('transactions_date_idx').on(t.date),
+    index('transactions_user_date_idx').on(t.userId, t.date),
     index('transactions_account_date_idx').on(t.accountId, t.date),
     index('transactions_category_date_idx').on(t.categoryId, t.date),
     check('transactions_amount_positive', sql`${t.amountCents} > 0`),

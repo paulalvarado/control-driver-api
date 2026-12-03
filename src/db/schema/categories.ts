@@ -7,6 +7,7 @@
  */
 import { type AnySQLiteColumn, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { booleano, columnasBase } from './_columnas.js';
+import { refUsuario } from './users.js';
 
 /** Una categoría es de ingresos o de gastos. */
 export const TIPOS_CATEGORIA = ['income', 'expense'] as const;
@@ -18,6 +19,7 @@ export const categories = sqliteTable(
   'categories',
   {
     ...columnasBase,
+    userId: refUsuario(),
     name: text('name').notNull(),
     kind: text('kind', { enum: TIPOS_CATEGORIA }).notNull(),
     scope: text('scope', { enum: AMBITOS_CATEGORIA }).notNull().default('personal'),
@@ -28,7 +30,7 @@ export const categories = sqliteTable(
     isSystem: booleano('is_system').notNull().default(false),
     archived: booleano('archived').notNull().default(false),
   },
-  (t) => [uniqueIndex('categories_kind_name_unique').on(t.kind, t.name)],
+  (t) => [uniqueIndex('categories_user_kind_name_unique').on(t.userId, t.kind, t.name)],
 );
 
 export type Category = typeof categories.$inferSelect;

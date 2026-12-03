@@ -1,5 +1,6 @@
 /**
- * Servicio de movimientos: ingresos, gastos y transferencias entre cuentas.
+ * Servicio de movimientos: ingresos, gastos y transferencias entre cuentas (de cada usuario:
+ * todo se filtra por `uid`, y las cuentas y categorías referidas deben ser suyas).
  *
  * Reglas:
  * - Ingresos y gastos requieren una categoría del mismo tipo; las transferencias no llevan categoría.
@@ -60,20 +61,20 @@ function consultaDetalle(db: Db) {
  * Valida la coherencia de un movimiento completo (tipo, cuentas y categoría) y normaliza los
  * campos que no aplican (una transferencia no lleva categoría, un gasto no lleva destino).
  */
-export function validarMovimiento(db: Db, datos: DatosCrearMovimiento): DatosCrearMovimiento {
-  exigirCuentaActiva(db, datos.accountId);
+export function validarMovimiento(db: Db, uid: number, datos: DatosCrearMovimiento): DatosCrearMovimiento {
+  exigirCuentaActiva(db, uid, datos.accountId);
 
   if (datos.type === 'transfer') {
     if (!datos.toAccountId) throw errorValidacion('Elige la cuenta destino', { toAccountId: 'Requerida' });
     if (datos.toAccountId === datos.accountId) {
       throw errorValidacion('La cuenta destino debe ser distinta', { toAccountId: 'Debe ser distinta del origen' });
     }
-    exigirCuentaActiva(db, datos.toAccountId);
+    exigirCuentaActiva(db, uid, datos.toAccountId);
     return { ...datos, categoryId: null };
   }
 
   if (!datos.categoryId) throw errorValidacion('Elige una categoría', { categoryId: 'Requerida' });
-  const categoria = obtenerCategoria(db, datos.categoryId);
+  const categoria = obtenerCategoria(db, uid, datos.categoryId);
   if (categoria.kind !== datos.type) {
     throw errorValidacion('La categoría no corresponde al tipo de movimiento', { categoryId: 'Tipo incorrecto' });
   }
@@ -97,14 +98,17 @@ function exigirEditable(origen: Transaction['source'], verbo: string) {
  * Borrado lógico sin validaciones, para los módulos que generan movimientos (viajes,
  * repostajes, deudas) al anular su propio registro.
  */
-export function eliminarMovimientoDeSistema(db: Db, id: number) {
-  db.update(transactions).set({ deletedAt: new Date().toISOString() }).where(eq(transactions.id, id)).run();
+export function eliminarMovimientoDeSistema(db: Db, uid: number, id: number) {
+  db.update(transactions)
+    .set({ deletedAt: new Date().toISOString() })
+    .where(and(eq(transactions.id, id), eq(transactions.userId, uid)))
+    .run();
 }
 
 /** Devuelve un movimiento vigente con sus nombres, o lanza 404. */
-export function obtenerMovimiento(db: Db, id: number) {
+export function obtenerMovimiento(db: Db, uid: number, id: number) {
   const fila = consultaDetalle(db)
-    .where(and(eq(transactions.id, id), isNull(transactions.deletedAt)))
+    .where(and(eq(transactions.id, id), eq(transactions.userId, uid), isNull(transactions.deletedAt)))
     .get();
   if (!fila) throw noEncontrado('El movimiento no existe');
   return fila;
@@ -116,8 +120,8 @@ export function obtenerMovimiento(db: Db, id: number) {
  *
  * @returns `{ items, nextCursor }`; `nextCursor` es null cuando no hay más.
  */
-export function listarMovimientos(db: Db, filtros: FiltrosMovimientos) {
-  const condiciones: (SQL | undefined)[] = [isNull(transactions.deletedAt)];
+export function listarMovimientos(db: Db, uid: number, filtros: FiltrosMovimientos) {
+  const condiciones: (SQL | undefined)[] = [eq(transactions.userId, uid), isNull(transactions.deletedAt)];
   if (filtros.type) condiciones.push(eq(transactions.type, filtros.type));
   if (filtros.accountId) {
     condiciones.push(
@@ -129,7 +133,7 @@ export function listarMovimientos(db: Db, filtros: FiltrosMovimientos) {
     condiciones.push(
       or(
         eq(transactions.categoryId, filtros.categoryId),
-        sql`${transactions.categoryId} IN (SELECT id FROM categories WHERE parent_id = ${filtros.categoryId})`,
+        sql`${transactions.categoryId} IN (SELECT id FROM categories WHERE parent_id = ${filtros.categoryId} AND user_id = ${uid})`,
       ),
     );
   }
@@ -164,14 +168,19 @@ export function listarMovimientos(db: Db, filtros: FiltrosMovimientos) {
  *
  * @returns El movimiento creado con sus nombres de cuenta y categoría.
  */
-export function crearMovimiento(db: Db, datos: DatosCrearMovimiento, origen: Transaction['source'] = 'manual') {
-  const validos = validarMovimiento(db, datos);
+export function crearMovimiento(
+  db: Db,
+  uid: number,
+  datos: DatosCrearMovimiento,
+  origen: Transaction['source'] = 'manual',
+) {
+  const validos = validarMovimiento(db, uid, datos);
   const creado = db
     .insert(transactions)
-    .values({ ...validos, source: origen })
+    .values({ ...validos, userId: uid, source: origen })
     .returning({ id: transactions.id })
     .get();
-  return obtenerMovimiento(db, creado.id);
+  return obtenerMovimiento(db, uid, creado.id);
 }
 
 /**
@@ -179,16 +188,16 @@ export function crearMovimiento(db: Db, datos: DatosCrearMovimiento, origen: Tra
  *
  * @throws 409 si el movimiento pertenece a un pago de deuda.
  */
-export function actualizarMovimiento(db: Db, id: number, cambios: DatosActualizarMovimiento) {
+export function actualizarMovimiento(db: Db, uid: number, id: number, cambios: DatosActualizarMovimiento) {
   const actual = db
     .select()
     .from(transactions)
-    .where(and(eq(transactions.id, id), isNull(transactions.deletedAt)))
+    .where(and(eq(transactions.id, id), eq(transactions.userId, uid), isNull(transactions.deletedAt)))
     .get();
   if (!actual) throw noEncontrado('El movimiento no existe');
   exigirEditable(actual.source, 'edítalo');
 
-  const combinado = validarMovimiento(db, {
+  const combinado = validarMovimiento(db, uid, {
     type: cambios.type ?? actual.type,
     amountCents: cambios.amountCents ?? actual.amountCents,
     accountId: cambios.accountId ?? actual.accountId,
@@ -200,7 +209,7 @@ export function actualizarMovimiento(db: Db, id: number, cambios: DatosActualiza
   });
 
   db.update(transactions).set(combinado).where(eq(transactions.id, id)).run();
-  return obtenerMovimiento(db, id);
+  return obtenerMovimiento(db, uid, id);
 }
 
 /**
@@ -208,22 +217,22 @@ export function actualizarMovimiento(db: Db, id: number, cambios: DatosActualiza
  *
  * @throws 409 si pertenece a un pago de deuda.
  */
-export function eliminarMovimiento(db: Db, id: number) {
-  const actual = obtenerMovimiento(db, id);
+export function eliminarMovimiento(db: Db, uid: number, id: number) {
+  const actual = obtenerMovimiento(db, uid, id);
   exigirEditable(actual.source, 'anúlalo');
   db.update(transactions).set({ deletedAt: new Date().toISOString() }).where(eq(transactions.id, id)).run();
 }
 
 /** Deshace la eliminación lógica de un movimiento. */
-export function restaurarMovimiento(db: Db, id: number) {
+export function restaurarMovimiento(db: Db, uid: number, id: number) {
   const borrado = db
     .select({ id: transactions.id })
     .from(transactions)
-    .where(and(eq(transactions.id, id), isNotNull(transactions.deletedAt)))
+    .where(and(eq(transactions.id, id), eq(transactions.userId, uid), isNotNull(transactions.deletedAt)))
     .get();
   if (!borrado) throw noEncontrado('No hay un movimiento eliminado con ese id');
   db.update(transactions).set({ deletedAt: null }).where(eq(transactions.id, id)).run();
-  return obtenerMovimiento(db, id);
+  return obtenerMovimiento(db, uid, id);
 }
 
 /**
@@ -236,9 +245,13 @@ export function restaurarMovimiento(db: Db, id: number) {
  *
  * @throws 400 si ninguna de las dos cuentas es de efectivo.
  */
-export function registrarMovimientoEfectivo(db: Db, datos: DatosMovimientoEfectivo) {
+export function registrarMovimientoEfectivo(db: Db, uid: number, datos: DatosMovimientoEfectivo) {
   const tipoDe = (id: number) => {
-    const cuenta = db.select({ type: accounts.type }).from(accounts).where(eq(accounts.id, id)).get();
+    const cuenta = db
+      .select({ type: accounts.type })
+      .from(accounts)
+      .where(and(eq(accounts.id, id), eq(accounts.userId, uid)))
+      .get();
     if (!cuenta) throw noEncontrado(`La cuenta ${id} no existe`);
     return cuenta.type;
   };
@@ -255,7 +268,7 @@ export function registrarMovimientoEfectivo(db: Db, datos: DatosMovimientoEfecti
   // better-sqlite3 es síncrono y de una sola conexión: lo creado dentro del callback queda en la
   // misma transacción y se revierte si algo lanza un error.
   return db.transaction(() => {
-    const transferencia = crearMovimiento(db, {
+    const transferencia = crearMovimiento(db, uid, {
       type: 'transfer',
       amountCents: datos.amountCents,
       accountId: datos.fromAccountId,
@@ -269,9 +282,10 @@ export function registrarMovimientoEfectivo(db: Db, datos: DatosMovimientoEfecti
     let comision: ReturnType<typeof obtenerMovimiento> | null = null;
     if (datos.feeCents > 0) {
       const categoriaId =
-        categoriaPorNombre(db, 'expense', 'Comisiones bancarias') ?? categoriaPorNombre(db, 'expense', 'Otros gastos');
+        categoriaPorNombre(db, uid, 'expense', 'Comisiones bancarias') ??
+        categoriaPorNombre(db, uid, 'expense', 'Otros gastos');
       if (!categoriaId) throw errorValidacion('No existe la categoría "Comisiones bancarias"');
-      comision = crearMovimiento(db, {
+      comision = crearMovimiento(db, uid, {
         type: 'expense',
         amountCents: datos.feeCents,
         accountId: cuentaComision,
@@ -289,12 +303,13 @@ export function registrarMovimientoEfectivo(db: Db, datos: DatosMovimientoEfecti
  *
  * @returns El id de la categoría o null si no hay historial.
  */
-export function sugerirCategoria(db: Db, texto: string, tipo: 'income' | 'expense') {
+export function sugerirCategoria(db: Db, uid: number, texto: string, tipo: 'income' | 'expense') {
   const fila = db
     .select({ categoryId: transactions.categoryId, usos: sql<number>`count(*)`.as('usos') })
     .from(transactions)
     .where(
       and(
+        eq(transactions.userId, uid),
         isNull(transactions.deletedAt),
         eq(transactions.type, tipo),
         eq(transactions.source, 'manual'),

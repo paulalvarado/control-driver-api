@@ -3,14 +3,14 @@
  * manejo de errores. Se separa de server.ts para poder probarla sin abrir un puerto.
  */
 import type BetterSqlite3 from 'better-sqlite3';
-import { Hono } from 'hono';
+import { type Env, Hono, type Schema } from 'hono';
 import { cors } from 'hono/cors';
 import { secureHeaders } from 'hono/secure-headers';
 import { env } from './config/env.js';
 import type { Db } from './db/client.js';
-import { ejecutarAlertasDiarias, ejecutarAlertasFrecuentes } from './jobs/alertas.job.js';
+import { alertasDiariasDe, alertasFrecuentesDe } from './jobs/alertas.job.js';
 import { logger } from './lib/logger.js';
-import { requerirSesion } from './middlewares/auth.js';
+import { type EntornoSesion, requerirAdmin, requerirSesion, uidDe } from './middlewares/auth.js';
 import { manejarError, noEncontradoHandler } from './middlewares/error-handler.js';
 import { protegerOrigen } from './middlewares/origin-guard.js';
 import { rutasCuentas } from './modules/accounts/accounts.routes.js';
@@ -25,11 +25,12 @@ import { rutasNotificaciones, rutasPush } from './modules/notifications/notifica
 import { rutasReportes } from './modules/reports/reports.routes.js';
 import { rutasAjustes } from './modules/settings/settings.routes.js';
 import { rutasMovimientos } from './modules/transactions/transactions.routes.js';
+import { rutasAdmin } from './modules/users/admin.routes.js';
 import { rutasRepostajes, rutasVehiculo } from './modules/vehicles/vehicles.routes.js';
 import { rutasEnVivo, rutasTrabajo } from './modules/work/work.routes.js';
 
-/** Cualquier sub-aplicación Hono de un módulo (con su propio esquema de rutas). */
-type ModuloRutas = Parameters<Hono['route']>[1];
+/** Cualquier sub-aplicación Hono de un módulo (con su propio entorno y esquema de rutas). */
+type ModuloRutas<E extends Env> = Hono<E, Schema, string>;
 
 /** Construye la app Hono. Recibe la BD para poder usar una en memoria en las pruebas. */
 export function crearApp({ db, sqlite }: { db: Db; sqlite: BetterSqlite3.Database }) {
@@ -58,20 +59,25 @@ export function crearApp({ db, sqlite }: { db: Db; sqlite: BetterSqlite3.Databas
    * Envuelve un módulo para exigir sesión. El middleware queda limitado a la ruta donde se monta
    * el módulo (p. ej. /api/v1/accounts/*), así no afecta a /health ni a /auth/login.
    */
-  const protegida = (modulo: ModuloRutas) => new Hono().use(sesion).route('/', modulo);
+  const protegida = <E extends Env>(modulo: ModuloRutas<E>) => new Hono<EntornoSesion>().use(sesion).route('/', modulo);
+  /** Igual que `protegida`, pero además exige el rol de administrador. */
+  const soloAdmin = <E extends Env>(modulo: ModuloRutas<E>) =>
+    new Hono<EntornoSesion>().use(sesion).use(requerirAdmin).route('/', modulo);
 
   // Rutas públicas (el módulo de auth protege internamente /me y /logout-all).
   const v1 = new Hono()
     .route('/health', rutasHealth(sqlite))
     .route('/auth', rutasAuth(db))
-    // Rutas privadas: exigen la cookie de sesión del administrador.
+    // Rutas privadas: exigen la sesión de un usuario; cada módulo filtra los datos por su id.
     .route('/dashboard', protegida(rutasDashboard(db)))
     .route('/goals', protegida(rutasMetas(db)))
     .route('/accounts', protegida(rutasCuentas(db)))
     .route('/categories', protegida(rutasCategorias(db)))
     .route('/transactions', protegida(rutasMovimientos(db)))
     .route('/settings', protegida(rutasAjustes(db)))
-    .route('/backups', protegida(rutasRespaldos(sqlite)))
+    // Respaldos de la base completa (todos los usuarios): solo el administrador del servidor.
+    .route('/backups', soloAdmin(rutasRespaldos(sqlite)))
+    .route('/admin', soloAdmin(rutasAdmin(db)))
     .route('/vehicle', protegida(rutasVehiculo(db)))
     .route('/refuels', protegida(rutasRepostajes(db)))
     .route('/work', protegida(rutasTrabajo(db)))
@@ -80,17 +86,18 @@ export function crearApp({ db, sqlite }: { db: Db; sqlite: BetterSqlite3.Databas
     .route('/notifications', protegida(rutasNotificaciones(db)))
     .route('/push', protegida(rutasPush(db)))
     .route('/reports', protegida(rutasReportes(db)))
-    // Ejecución manual de los jobs de alertas (útil para probar sin esperar al cron).
+    // Ejecución manual de los jobs de alertas para el usuario de la sesión (útil para probar sin
+    // esperar al cron).
     .route(
       '/jobs',
       protegida(
-        new Hono()
+        new Hono<EntornoSesion>()
           .post('/daily', async (c) => {
-            await ejecutarAlertasDiarias(db);
+            await alertasDiariasDe(db, uidDe(c));
             return c.json({ data: { ok: true } });
           })
           .post('/frequent', async (c) => {
-            await ejecutarAlertasFrecuentes(db);
+            await alertasFrecuentesDe(db, uidDe(c));
             return c.json({ data: { ok: true } });
           }),
       ),

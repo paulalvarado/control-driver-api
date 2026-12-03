@@ -8,6 +8,7 @@ import type { Db } from '../../db/client.js';
 import { type EventoEnVivo, suscribir } from '../../lib/live.js';
 import { zParamId } from '../../lib/schemas.js';
 import { validar } from '../../lib/validation.js';
+import { type EntornoSesion, uidDe } from '../../middlewares/auth.js';
 import { zClientId } from '../vehicles/vehicles.schemas.js';
 import {
   esquemaActualizarViaje,
@@ -53,48 +54,48 @@ const zParamClientId = z.object({ clientId: zClientId });
  * - POST   /locations/batch              → lote de puntos GPS (idempotente)
  */
 export function rutasTrabajo(db: Db) {
-  return new Hono()
-    .get('/current', (c) => c.json({ data: estadoActual(db) }))
+  return new Hono<EntornoSesion>()
+    .get('/current', (c) => c.json({ data: estadoActual(db, uidDe(c)) }))
     .post('/shifts/start', validar('json', esquemaIniciarJornada), (c) =>
-      c.json({ data: iniciarJornada(db, c.req.valid('json')) }, 201),
+      c.json({ data: iniciarJornada(db, uidDe(c), c.req.valid('json')) }, 201),
     )
     .post('/shifts/:clientId/end', validar('param', zParamClientId), validar('json', esquemaTerminarJornada), (c) => {
       const { clientId } = c.req.valid('param');
-      terminarJornada(db, clientId, c.req.valid('json').endedAt);
-      return c.json({ data: resumenJornada(db, clientId) });
+      terminarJornada(db, uidDe(c), clientId, c.req.valid('json').endedAt);
+      return c.json({ data: resumenJornada(db, uidDe(c), clientId) });
     })
     .get('/shifts', validar('query', esquemaRango), (c) => {
       const { from, to, limit } = c.req.valid('query');
-      return c.json({ data: listarJornadas(db, { desde: from, hasta: to, limite: limit }) });
+      return c.json({ data: listarJornadas(db, uidDe(c), { desde: from, hasta: to, limite: limit }) });
     })
     .get('/shifts/:clientId', validar('param', zParamClientId), (c) =>
-      c.json({ data: resumenJornada(db, c.req.valid('param').clientId) }),
+      c.json({ data: resumenJornada(db, uidDe(c), c.req.valid('param').clientId) }),
     )
     .post('/trips/start', validar('json', esquemaIniciarViaje), (c) =>
-      c.json({ data: iniciarViaje(db, c.req.valid('json')) }, 201),
+      c.json({ data: iniciarViaje(db, uidDe(c), c.req.valid('json')) }, 201),
     )
     .post('/trips/manual', validar('json', esquemaViajeManual), (c) =>
-      c.json({ data: registrarViajeManual(db, c.req.valid('json')) }, 201),
+      c.json({ data: registrarViajeManual(db, uidDe(c), c.req.valid('json')) }, 201),
     )
     .post('/trips/:clientId/end', validar('param', zParamClientId), validar('json', esquemaTerminarViaje), (c) =>
-      c.json({ data: terminarViaje(db, c.req.valid('param').clientId, c.req.valid('json')) }),
+      c.json({ data: terminarViaje(db, uidDe(c), c.req.valid('param').clientId, c.req.valid('json')) }),
     )
     .post('/trips/:clientId/cancel', validar('param', zParamClientId), (c) =>
-      c.json({ data: cancelarViaje(db, c.req.valid('param').clientId) }),
+      c.json({ data: cancelarViaje(db, uidDe(c), c.req.valid('param').clientId) }),
     )
     .get('/trips', validar('query', esquemaRango), (c) => {
       const { from, to, limit } = c.req.valid('query');
-      return c.json({ data: listarViajes(db, { desde: from, hasta: to, limite: limit }) });
+      return c.json({ data: listarViajes(db, uidDe(c), { desde: from, hasta: to, limite: limit }) });
     })
     .patch('/trips/:id', validar('param', zParamId), validar('json', esquemaActualizarViaje), (c) =>
-      c.json({ data: actualizarViaje(db, c.req.valid('param').id, c.req.valid('json')) }),
+      c.json({ data: actualizarViaje(db, uidDe(c), c.req.valid('param').id, c.req.valid('json')) }),
     )
     .delete('/trips/:id', validar('param', zParamId), (c) => {
-      eliminarViaje(db, c.req.valid('param').id);
+      eliminarViaje(db, uidDe(c), c.req.valid('param').id);
       return c.json({ data: { ok: true } });
     })
     .post('/locations/batch', validar('json', esquemaLotePuntos), (c) =>
-      c.json({ data: ingerirPuntos(db, c.req.valid('json').points) }),
+      c.json({ data: ingerirPuntos(db, uidDe(c), c.req.valid('json').points) }),
     );
 }
 
@@ -102,17 +103,19 @@ export function rutasTrabajo(db: Db) {
 const LATIDO_S = 25;
 
 /**
- * GET /live → Server-Sent Events con la posición y los cambios de jornada y viaje en vivo.
+ * GET /live → Server-Sent Events con la posición y los cambios de jornada y viaje en vivo del
+ * usuario de la sesión (cada usuario escucha solo su canal).
  * Eventos: `position`, `shift`, `trip` y `ping` (latido).
  */
 export function rutasEnVivo() {
-  return new Hono().get('/', (c) => {
+  return new Hono<EntornoSesion>().get('/', (c) => {
+    const uid = uidDe(c);
     c.header('X-Accel-Buffering', 'no');
     c.header('Cache-Control', 'no-cache');
     return streamSSE(c, async (stream) => {
       const pendientes: EventoEnVivo[] = [];
       let despertar: (() => void) | null = null;
-      const cancelar = suscribir((evento) => {
+      const cancelar = suscribir(uid, (evento) => {
         pendientes.push(evento);
         despertar?.();
       });

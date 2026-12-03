@@ -139,11 +139,11 @@ describe('base de datos', () => {
 
   it('impide montos no positivos en movimientos', async () => {
     const { sqlite } = modulos.helpers.crearAppDePrueba();
-    sqlite.prepare("INSERT INTO accounts (name, type) VALUES ('Efectivo', 'cash')").run();
+    sqlite.prepare("INSERT INTO accounts (user_id, name, type) VALUES (1, 'Efectivo', 'cash')").run();
     expect(() =>
       sqlite
         .prepare(
-          "INSERT INTO transactions (type, amount_cents, account_id, date) VALUES ('expense', 0, 1, '2026-11-20')",
+          "INSERT INTO transactions (user_id, type, amount_cents, account_id, date) VALUES (1, 'expense', 0, 1, '2026-11-20')",
         )
         .run(),
     ).toThrow(/CHECK constraint failed/);

@@ -3,6 +3,7 @@
  */
 import { Hono } from 'hono';
 import type { Db } from '../../db/client.js';
+import { type EntornoSesion, uidDe } from '../../middlewares/auth.js';
 import { obtenerDashboard } from './dashboard.service.js';
 
 /**
@@ -10,5 +11,5 @@ import { obtenerDashboard } from './dashboard.service.js';
  *   billetera de inDriver, patrimonio y últimos movimientos.
  */
 export function rutasDashboard(db: Db) {
-  return new Hono().get('/', (c) => c.json({ data: obtenerDashboard(db) }));
+  return new Hono<EntornoSesion>().get('/', (c) => c.json({ data: obtenerDashboard(db, uidDe(c)) }));
 }

@@ -1,5 +1,5 @@
 /**
- * Reportes: ganancia neta por día contra la meta, por día de la semana, rendimiento de las
+ * Reportes del usuario: ganancia neta por día contra la meta, por día de la semana, rendimiento de las
  * jornadas (por hora y por km), gasto por categoría, recargas vs comisiones de inDriver,
  * historial de gasolina, puntos de inicio de viajes (mapa de calor) y exportación CSV.
  */
@@ -14,10 +14,10 @@ import { metaDelMes, sumarTotales, totalesPorDia } from '../goals/goals.service.
 import { leerAjuste } from '../settings/settings.service.js';
 
 /** Serie diaria de ganancia neta con la meta ajustada de cada día. */
-function serieDiaria(db: Db, desde: string, hasta: string) {
-  const diasTrabajo = leerAjuste<number[]>(db, 'work_days');
+function serieDiaria(db: Db, uid: number, desde: string, hasta: string) {
+  const diasTrabajo = leerAjuste<number[]>(db, uid, 'work_days');
   const inicio = `${mesDe(desde)}-01`;
-  const porDia = totalesPorDia(db, inicio, hasta);
+  const porDia = totalesPorDia(db, uid, inicio, hasta);
   const serie = [];
   let acumuladoMes = 0;
   for (let f = inicio; f <= hasta; f = sumarDias(f, 1)) {
@@ -27,7 +27,7 @@ function serieDiaria(db: Db, desde: string, hasta: string) {
     if (f >= desde) {
       const meta = metaDelDia({
         fecha: f,
-        metaMensualCents: metaDelMes(db, mesDe(f)).amountCents,
+        metaMensualCents: metaDelMes(db, uid, mesDe(f)).amountCents,
         gananciaMesAntesCents: acumuladoMes,
         diasTrabajo,
       });
@@ -48,7 +48,7 @@ function serieDiaria(db: Db, desde: string, hasta: string) {
 }
 
 /** Gasto por categoría en el rango, separado por ámbito. */
-function gastoPorCategoria(db: Db, desde: string, hasta: string) {
+function gastoPorCategoria(db: Db, uid: number, desde: string, hasta: string) {
   return db
     .select({
       categoryId: categories.id,
@@ -62,6 +62,7 @@ function gastoPorCategoria(db: Db, desde: string, hasta: string) {
     .innerJoin(categories, eq(transactions.categoryId, categories.id))
     .where(
       and(
+        eq(transactions.userId, uid),
         isNull(transactions.deletedAt),
         eq(transactions.type, 'expense'),
         ne(transactions.source, 'adjustment'),
@@ -74,7 +75,7 @@ function gastoPorCategoria(db: Db, desde: string, hasta: string) {
 }
 
 /** Recargas a la billetera de inDriver (transferencias) contra comisiones consumidas. */
-function billetera(db: Db, desde: string, hasta: string) {
+function billetera(db: Db, uid: number, desde: string, hasta: string) {
   const destino = alias(accounts, 'destino');
   const recargas = db
     .select({ total: sql<number>`COALESCE(SUM(${transactions.amountCents}), 0)`.mapWith(Number) })
@@ -82,6 +83,7 @@ function billetera(db: Db, desde: string, hasta: string) {
     .innerJoin(destino, eq(transactions.toAccountId, destino.id))
     .where(
       and(
+        eq(transactions.userId, uid),
         isNull(transactions.deletedAt),
         eq(transactions.type, 'transfer'),
         eq(destino.type, 'platform_wallet'),
@@ -95,6 +97,7 @@ function billetera(db: Db, desde: string, hasta: string) {
     .innerJoin(categories, eq(transactions.categoryId, categories.id))
     .where(
       and(
+        eq(transactions.userId, uid),
         isNull(transactions.deletedAt),
         eq(transactions.type, 'expense'),
         eq(categories.name, 'Comisión inDriver'),
@@ -120,11 +123,13 @@ const enRango = (instante: string, desde: string, hasta: string) => {
 };
 
 /** Rendimiento de las jornadas terminadas en el rango. */
-function rendimientoJornadas(db: Db, desde: string, hasta: string, netoCentavos: number) {
+function rendimientoJornadas(db: Db, uid: number, desde: string, hasta: string, netoCentavos: number) {
   const lista = db
     .select({ startedAt: shifts.startedAt, endedAt: shifts.endedAt, distanceM: shifts.distanceM })
     .from(shifts)
-    .where(and(isNotNull(shifts.endedAt), between(shifts.startedAt, ...rangoAmplio(desde, hasta))))
+    .where(
+      and(eq(shifts.userId, uid), isNotNull(shifts.endedAt), between(shifts.startedAt, ...rangoAmplio(desde, hasta))),
+    )
     .all()
     .filter((j) => enRango(j.startedAt, desde, hasta));
   const minutos = lista.reduce(
@@ -139,7 +144,14 @@ function rendimientoJornadas(db: Db, desde: string, hasta: string, netoCentavos:
       faresCents: sql<number>`COALESCE(SUM(${trips.fareCents}), 0)`.mapWith(Number),
     })
     .from(trips)
-    .where(and(isNull(trips.deletedAt), eq(trips.status, 'completed'), between(trips.date, desde, hasta)))
+    .where(
+      and(
+        eq(trips.userId, uid),
+        isNull(trips.deletedAt),
+        eq(trips.status, 'completed'),
+        between(trips.date, desde, hasta),
+      ),
+    )
     .get();
   return {
     shiftsCount: lista.length,
@@ -157,8 +169,8 @@ function rendimientoJornadas(db: Db, desde: string, hasta: string, netoCentavos:
 /**
  * Reporte completo del rango [desde, hasta].
  */
-export function reporte(db: Db, desde: string, hasta: string) {
-  const { serie, totales } = serieDiaria(db, desde, hasta);
+export function reporte(db: Db, uid: number, desde: string, hasta: string) {
+  const { serie, totales } = serieDiaria(db, uid, desde, hasta);
 
   // Promedio de ganancia por día de la semana (solo días con movimientos de trabajo).
   const porDiaSemana = Array.from({ length: 7 }, (_, i) => ({ weekday: i + 1, totalCents: 0, days: 0 }));
@@ -180,7 +192,9 @@ export function reporte(db: Db, desde: string, hasta: string) {
       fullTank: refuels.fullTank,
     })
     .from(refuels)
-    .where(and(isNull(refuels.deletedAt), between(refuels.filledAt, ...rangoAmplio(desde, hasta))))
+    .where(
+      and(eq(refuels.userId, uid), isNull(refuels.deletedAt), between(refuels.filledAt, ...rangoAmplio(desde, hasta))),
+    )
     .orderBy(asc(refuels.filledAt))
     .all()
     .filter((r) => enRango(r.filledAt, desde, hasta))
@@ -191,6 +205,7 @@ export function reporte(db: Db, desde: string, hasta: string) {
     .from(trips)
     .where(
       and(
+        eq(trips.userId, uid),
         isNull(trips.deletedAt),
         eq(trips.status, 'completed'),
         isNotNull(trips.originLatE7),
@@ -212,9 +227,9 @@ export function reporte(db: Db, desde: string, hasta: string) {
       averageNetCents: d.days ? Math.round(d.totalCents / d.days) : 0,
       days: d.days,
     })),
-    byCategory: gastoPorCategoria(db, desde, hasta),
-    wallet: billetera(db, desde, hasta),
-    performance: rendimientoJornadas(db, desde, hasta, totales.netCents),
+    byCategory: gastoPorCategoria(db, uid, desde, hasta),
+    wallet: billetera(db, uid, desde, hasta),
+    performance: rendimientoJornadas(db, uid, desde, hasta, totales.netCents),
     fuel: {
       refuels: gasolina,
       spentCents: gasolina.reduce((s, r) => s + r.amountCents, 0),
@@ -239,7 +254,7 @@ function csv(valor: unknown) {
  * Movimientos del rango en CSV (separador coma, montos con punto decimal), con el ámbito de la
  * categoría para poder filtrar trabajo / personal en una hoja de cálculo.
  */
-export function exportarCsv(db: Db, desde: string, hasta: string) {
+export function exportarCsv(db: Db, uid: number, desde: string, hasta: string) {
   const destino = alias(accounts, 'destino');
   const filas = db
     .select({
@@ -257,7 +272,7 @@ export function exportarCsv(db: Db, desde: string, hasta: string) {
     .innerJoin(accounts, eq(transactions.accountId, accounts.id))
     .leftJoin(destino, eq(transactions.toAccountId, destino.id))
     .leftJoin(categories, eq(transactions.categoryId, categories.id))
-    .where(and(isNull(transactions.deletedAt), between(transactions.date, desde, hasta)))
+    .where(and(eq(transactions.userId, uid), isNull(transactions.deletedAt), between(transactions.date, desde, hasta)))
     .orderBy(asc(transactions.date), asc(transactions.id))
     .all();
 

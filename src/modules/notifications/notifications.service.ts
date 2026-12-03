@@ -1,6 +1,6 @@
 /**
- * Servicio de notificaciones: guarda el aviso en el historial y lo envía por push a todos los
- * dispositivos activos.
+ * Servicio de notificaciones: guarda el aviso en el historial del usuario y lo envía por push a
+ * sus dispositivos activos.
  *
  * Reglas:
  * - `dedupeKey` evita enviar dos veces el mismo aviso (los jobs pueden correr más de una vez).
@@ -30,17 +30,18 @@ export interface NuevoAviso {
 }
 
 /**
- * Crea un aviso y lo envía por push.
+ * Crea un aviso para un usuario y lo envía por push a sus dispositivos.
  *
  * @returns El aviso creado, o null si estaba duplicado o el tipo está desactivado.
  */
-export async function notificar(db: Db, aviso: NuevoAviso): Promise<Notification | null> {
-  const ajustes = ajustesPublicos(db);
+export async function notificar(db: Db, uid: number, aviso: NuevoAviso): Promise<Notification | null> {
+  const ajustes = ajustesPublicos(db, uid);
   if (!aviso.forzar && ajustes.notificationTypes[aviso.type] === false) return null;
 
   const creado = db
     .insert(notifications)
     .values({
+      userId: uid,
       type: aviso.type,
       title: aviso.title,
       body: aviso.body,
@@ -49,7 +50,7 @@ export async function notificar(db: Db, aviso: NuevoAviso): Promise<Notification
       entityId: aviso.entityId ?? null,
       dedupeKey: aviso.dedupeKey ?? null,
     })
-    .onConflictDoNothing({ target: notifications.dedupeKey })
+    .onConflictDoNothing({ target: [notifications.userId, notifications.dedupeKey] })
     .returning()
     .get();
   if (!creado) return null; // Ya se había enviado.
@@ -60,7 +61,11 @@ export async function notificar(db: Db, aviso: NuevoAviso): Promise<Notification
     enFranjaHoraria(horaActual(), ajustes.quietHours.start, ajustes.quietHours.end);
   if (silencio || !pushConfigurado()) return creado;
 
-  const dispositivos = db.select().from(pushDevices).where(eq(pushDevices.active, true)).all();
+  const dispositivos = db
+    .select()
+    .from(pushDevices)
+    .where(and(eq(pushDevices.userId, uid), eq(pushDevices.active, true)))
+    .all();
   for (const dispositivo of dispositivos) {
     const resultado = await enviarPush(dispositivo.fcmToken, dispositivo.platform, {
       title: creado.title,
@@ -84,30 +89,39 @@ export async function notificar(db: Db, aviso: NuevoAviso): Promise<Notification
 /**
  * Historial de avisos, del más reciente al más antiguo.
  */
-export function listarNotificaciones(db: Db, { soloNoLeidas = false, limite = 50 } = {}) {
+export function listarNotificaciones(db: Db, uid: number, { soloNoLeidas = false, limite = 50 } = {}) {
   return db
     .select()
     .from(notifications)
-    .where(soloNoLeidas ? isNull(notifications.readAt) : undefined)
+    .where(and(eq(notifications.userId, uid), soloNoLeidas ? isNull(notifications.readAt) : undefined))
     .orderBy(desc(notifications.createdAt), desc(notifications.id))
     .limit(limite)
     .all();
 }
 
 /** Cantidad de avisos sin leer (para el punto rojo de la campana). */
-export function contarNoLeidas(db: Db): number {
-  return db.select({ n: count() }).from(notifications).where(isNull(notifications.readAt)).get()?.n ?? 0;
+export function contarNoLeidas(db: Db, uid: number): number {
+  return (
+    db
+      .select({ n: count() })
+      .from(notifications)
+      .where(and(eq(notifications.userId, uid), isNull(notifications.readAt)))
+      .get()?.n ?? 0
+  );
 }
 
 /** Marca un aviso como leído. */
-export function marcarLeida(db: Db, id: number) {
+export function marcarLeida(db: Db, uid: number, id: number) {
   db.update(notifications)
     .set({ readAt: new Date().toISOString() })
-    .where(and(eq(notifications.id, id), isNull(notifications.readAt)))
+    .where(and(eq(notifications.id, id), eq(notifications.userId, uid), isNull(notifications.readAt)))
     .run();
 }
 
 /** Marca todos los avisos como leídos. */
-export function marcarTodasLeidas(db: Db) {
-  db.update(notifications).set({ readAt: new Date().toISOString() }).where(isNull(notifications.readAt)).run();
+export function marcarTodasLeidas(db: Db, uid: number) {
+  db.update(notifications)
+    .set({ readAt: new Date().toISOString() })
+    .where(and(eq(notifications.userId, uid), isNull(notifications.readAt)))
+    .run();
 }

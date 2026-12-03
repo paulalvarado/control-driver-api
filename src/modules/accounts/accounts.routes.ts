@@ -5,6 +5,7 @@ import { Hono } from 'hono';
 import type { Db } from '../../db/client.js';
 import { zParamId } from '../../lib/schemas.js';
 import { validar } from '../../lib/validation.js';
+import { type EntornoSesion, uidDe } from '../../middlewares/auth.js';
 import {
   esquemaActualizarCuenta,
   esquemaAjustarSaldo,
@@ -29,20 +30,24 @@ import {
  * - POST   /:id/adjust  → ajustar al saldo real con un movimiento de ajuste
  */
 export function rutasCuentas(db: Db) {
-  return new Hono()
+  return new Hono<EntornoSesion>()
     .get('/', validar('query', esquemaListarCuentas), (c) =>
-      c.json({ data: listarCuentas(db, c.req.valid('query').archived) }),
+      c.json({ data: listarCuentas(db, uidDe(c), c.req.valid('query').archived) }),
     )
-    .post('/', validar('json', esquemaCrearCuenta), (c) => c.json({ data: crearCuenta(db, c.req.valid('json')) }, 201))
-    .get('/:id', validar('param', zParamId), (c) => c.json({ data: obtenerCuenta(db, c.req.valid('param').id) }))
+    .post('/', validar('json', esquemaCrearCuenta), (c) =>
+      c.json({ data: crearCuenta(db, uidDe(c), c.req.valid('json')) }, 201),
+    )
+    .get('/:id', validar('param', zParamId), (c) =>
+      c.json({ data: obtenerCuenta(db, uidDe(c), c.req.valid('param').id) }),
+    )
     .patch('/:id', validar('param', zParamId), validar('json', esquemaActualizarCuenta), (c) =>
-      c.json({ data: actualizarCuenta(db, c.req.valid('param').id, c.req.valid('json')) }),
+      c.json({ data: actualizarCuenta(db, uidDe(c), c.req.valid('param').id, c.req.valid('json')) }),
     )
     .delete('/:id', validar('param', zParamId), (c) => {
-      eliminarCuenta(db, c.req.valid('param').id);
+      eliminarCuenta(db, uidDe(c), c.req.valid('param').id);
       return c.json({ data: { ok: true } });
     })
     .post('/:id/adjust', validar('param', zParamId), validar('json', esquemaAjustarSaldo), (c) =>
-      c.json({ data: ajustarSaldo(db, c.req.valid('param').id, c.req.valid('json').realBalanceCents) }),
+      c.json({ data: ajustarSaldo(db, uidDe(c), c.req.valid('param').id, c.req.valid('json').realBalanceCents) }),
     );
 }

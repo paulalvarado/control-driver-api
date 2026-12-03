@@ -5,11 +5,14 @@
  */
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { ahoraIso, booleano, columnasBase } from './_columnas.js';
+import { refUsuario } from './users.js';
 
 export const pushDevices = sqliteTable(
   'push_devices',
   {
     ...columnasBase,
+    /** Dueño actual del dispositivo: si en el teléfono entra otra cuenta, el token pasa a ella. */
+    userId: refUsuario(),
     fcmToken: text('fcm_token').notNull(),
     /** Nombre amigable ("Android · app", "Windows · Chrome"). */
     label: text('label').notNull(),
@@ -21,7 +24,7 @@ export const pushDevices = sqliteTable(
     /** Se desactiva si FCM informa que el token ya no es válido. */
     active: booleano('active').notNull().default(true),
   },
-  (t) => [uniqueIndex('push_devices_token_unique').on(t.fcmToken)],
+  (t) => [uniqueIndex('push_devices_token_unique').on(t.fcmToken), index('push_devices_user_idx').on(t.userId)],
 );
 
 /** Tipos de notificación (cada uno se puede activar/desactivar en Ajustes). */
@@ -40,6 +43,7 @@ export const notifications = sqliteTable(
   'notifications',
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
+    userId: refUsuario(),
     type: text('type', { enum: TIPOS_NOTIFICACION }).notNull(),
     title: text('title').notNull(),
     body: text('body').notNull(),
@@ -54,7 +58,10 @@ export const notifications = sqliteTable(
     createdAt: text('created_at').notNull().default(ahoraIso),
     readAt: text('read_at'),
   },
-  (t) => [uniqueIndex('notifications_dedupe_unique').on(t.dedupeKey), index('notifications_read_idx').on(t.readAt)],
+  (t) => [
+    uniqueIndex('notifications_user_dedupe_unique').on(t.userId, t.dedupeKey),
+    index('notifications_user_read_idx').on(t.userId, t.readAt),
+  ],
 );
 
 export type PushDevice = typeof pushDevices.$inferSelect;

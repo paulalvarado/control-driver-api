@@ -16,6 +16,7 @@ export * from './goals.js';
 export * from './notifications.js';
 export * from './settings.js';
 export * from './transactions.js';
+export * from './users.js';
 
 export const accountsRelations = relations(accounts, ({ many }) => ({
   transactions: many(transactions, { relationName: 'origen' }),

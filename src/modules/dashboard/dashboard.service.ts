@@ -16,24 +16,24 @@ import { estadoCombustible } from '../vehicles/vehicles.service.js';
 import { estadoActual } from '../work/work.service.js';
 
 /** Saldo sumado de las billeteras de plataforma activas (inDriver). */
-export function saldoBilleteras(db: Db): number {
+export function saldoBilleteras(db: Db, uid: number): number {
   const fila = db
     .select({ total: sql<number>`COALESCE(SUM(${sqlSaldoCuenta}), 0)`.mapWith(Number) })
     .from(accounts)
-    .where(and(eq(accounts.archived, false), eq(accounts.type, 'platform_wallet')))
+    .where(and(eq(accounts.userId, uid), eq(accounts.archived, false), eq(accounts.type, 'platform_wallet')))
     .get();
   return fila?.total ?? 0;
 }
 
 /**
- * Arma el dashboard de hoy.
+ * Arma el dashboard de hoy del usuario.
  */
-export function obtenerDashboard(db: Db) {
-  const metas = resumenDeMetas(db);
-  const combustible = estadoCombustible(db);
-  const trabajo = estadoActual(db);
-  const deudas = totalesDeudas(db);
-  const apartado = apartadoParaDeudas(db, metas.date, leerAjuste<number[]>(db, 'work_days'));
+export function obtenerDashboard(db: Db, uid: number) {
+  const metas = resumenDeMetas(db, uid);
+  const combustible = estadoCombustible(db, uid);
+  const trabajo = estadoActual(db, uid);
+  const deudas = totalesDeudas(db, uid);
+  const apartado = apartadoParaDeudas(db, uid, metas.date, leerAjuste<number[]>(db, uid, 'work_days'));
 
   return {
     today: metas.date,
@@ -47,10 +47,10 @@ export function obtenerDashboard(db: Db) {
     },
     todayTotals: metas.totals.today,
     monthTotals: metas.totals.month,
-    netWorthCents: patrimonioDisponible(db),
-    cashCents: efectivoDisponible(db),
-    platformWalletCents: saldoBilleteras(db),
-    walletLowCents: leerAjuste<number>(db, 'wallet_low_cents'),
+    netWorthCents: patrimonioDisponible(db, uid),
+    cashCents: efectivoDisponible(db, uid),
+    platformWalletCents: saldoBilleteras(db, uid),
+    walletLowCents: leerAjuste<number>(db, uid, 'wallet_low_cents'),
     work: {
       active: Boolean(trabajo.shift),
       shift: trabajo.shift
@@ -78,7 +78,7 @@ export function obtenerDashboard(db: Db) {
       setAsideTodayCents: apartado.totalDailyCents,
       upcoming: apartado.items.slice(0, 4),
     },
-    unreadNotifications: contarNoLeidas(db),
-    recentTransactions: listarMovimientos(db, { limit: 8 }).items,
+    unreadNotifications: contarNoLeidas(db, uid),
+    recentTransactions: listarMovimientos(db, uid, { limit: 8 }).items,
   };
 }

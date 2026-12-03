@@ -1,5 +1,6 @@
 /**
- * Servicio de deudas (lo que debo y lo que me deben) y sus pagos.
+ * Servicio de deudas (lo que debo y lo que me deben) y sus pagos, de cada usuario. Los pagos no
+ * llevan `user_id`: se llega a ellos siempre a través de una deuda ya filtrada por usuario.
  *
  * Saldo pendiente = saldo al empezar a seguirla − Σ capital abonado. Así una deuda iniciada hace
  * años se registra con su saldo de hoy sin necesidad de cargar el historial.
@@ -74,12 +75,12 @@ export function resumirDeuda(db: Db, deuda: Debt) {
   };
 }
 
-/** Busca una deuda vigente (no borrada) o lanza 404. */
-function buscarDeuda(db: Db, id: number): Debt {
+/** Busca una deuda vigente (no borrada) del usuario o lanza 404. */
+function buscarDeuda(db: Db, uid: number, id: number): Debt {
   const deuda = db
     .select()
     .from(debts)
-    .where(and(eq(debts.id, id), isNull(debts.deletedAt)))
+    .where(and(eq(debts.id, id), eq(debts.userId, uid), isNull(debts.deletedAt)))
     .get();
   if (!deuda) throw noEncontrado('La deuda no existe');
   return deuda;
@@ -88,12 +89,13 @@ function buscarDeuda(db: Db, id: number): Debt {
 /**
  * Lista deudas con sus datos calculados. Las activas primero, luego por próxima fecha de pago.
  */
-export function listarDeudas(db: Db, filtros: { status?: Debt['status']; direction?: Debt['direction'] }) {
+export function listarDeudas(db: Db, uid: number, filtros: { status?: Debt['status']; direction?: Debt['direction'] }) {
   const filas = db
     .select()
     .from(debts)
     .where(
       and(
+        eq(debts.userId, uid),
         isNull(debts.deletedAt),
         filtros.status ? eq(debts.status, filtros.status) : undefined,
         filtros.direction ? eq(debts.direction, filtros.direction) : undefined,
@@ -113,8 +115,8 @@ export function listarDeudas(db: Db, filtros: { status?: Debt['status']; directi
 /**
  * Detalle de una deuda con sus pagos (del más reciente al más antiguo).
  */
-export function obtenerDeuda(db: Db, id: number) {
-  const deuda = buscarDeuda(db, id);
+export function obtenerDeuda(db: Db, uid: number, id: number) {
+  const deuda = buscarDeuda(db, uid, id);
   const pagos = db
     .select()
     .from(debtPayments)
@@ -128,31 +130,32 @@ export function obtenerDeuda(db: Db, id: number) {
  * Registra una deuda nueva o una existente. Para una existente se indica el saldo pendiente a la
  * fecha de seguimiento y las cuotas ya pagadas.
  */
-export function crearDeuda(db: Db, datos: DatosCrearDeuda) {
-  if (datos.defaultAccountId) exigirCuentaActiva(db, datos.defaultAccountId);
+export function crearDeuda(db: Db, uid: number, datos: DatosCrearDeuda) {
+  if (datos.defaultAccountId) exigirCuentaActiva(db, uid, datos.defaultAccountId);
   const creada = db
     .insert(debts)
     .values({
       ...datos,
+      userId: uid,
       trackingStartDate: datos.trackingStartDate ?? datos.originalStartDate,
       balanceAtTrackingStartCents: datos.balanceAtTrackingStartCents ?? datos.originalAmountCents,
     })
     .returning({ id: debts.id })
     .get();
-  return obtenerDeuda(db, creada.id);
+  return obtenerDeuda(db, uid, creada.id);
 }
 
 /** Edita una deuda (incluye marcarla como cancelada o pagada manualmente). */
-export function actualizarDeuda(db: Db, id: number, datos: DatosActualizarDeuda) {
-  buscarDeuda(db, id);
-  if (datos.defaultAccountId) exigirCuentaActiva(db, datos.defaultAccountId);
+export function actualizarDeuda(db: Db, uid: number, id: number, datos: DatosActualizarDeuda) {
+  buscarDeuda(db, uid, id);
+  if (datos.defaultAccountId) exigirCuentaActiva(db, uid, datos.defaultAccountId);
   db.update(debts).set(datos).where(eq(debts.id, id)).run();
-  return obtenerDeuda(db, id);
+  return obtenerDeuda(db, uid, id);
 }
 
 /** Borrado lógico de una deuda (sus pagos y movimientos se conservan). */
-export function eliminarDeuda(db: Db, id: number) {
-  buscarDeuda(db, id);
+export function eliminarDeuda(db: Db, uid: number, id: number) {
+  buscarDeuda(db, uid, id);
   db.update(debts).set({ deletedAt: new Date().toISOString() }).where(eq(debts.id, id)).run();
 }
 
@@ -160,21 +163,22 @@ export function eliminarDeuda(db: Db, id: number) {
  * Registra un pago: crea el movimiento en la cuenta elegida y el pago con su desglose, en una
  * sola transacción. Si el saldo llega a 0, la deuda pasa a "pagada".
  */
-export function registrarPago(db: Db, id: number, pago: DatosRegistrarPago) {
-  const deuda = buscarDeuda(db, id);
+export function registrarPago(db: Db, uid: number, id: number, pago: DatosRegistrarPago) {
+  const deuda = buscarDeuda(db, uid, id);
   if (deuda.status !== 'active') throw errorValidacion('Solo se pueden registrar pagos en deudas activas');
-  exigirCuentaActiva(db, pago.accountId);
+  exigirCuentaActiva(db, uid, pago.accountId);
 
   const capital = pago.principalCents ?? pago.amountCents - pago.interestCents - pago.feesCents;
   const debo = deuda.direction === 'i_owe';
   const categoriaId = debo
-    ? categoriaDeSistema(db, 'expense', 'Pago de deudas')
-    : categoriaDeSistema(db, 'income', 'Cobro de deudas');
+    ? categoriaDeSistema(db, uid, 'expense', 'Pago de deudas')
+    : categoriaDeSistema(db, uid, 'income', 'Cobro de deudas');
 
   db.transaction((tx) => {
     const movimiento = tx
       .insert(transactions)
       .values({
+        userId: uid,
         type: debo ? 'expense' : 'income',
         amountCents: pago.amountCents,
         accountId: pago.accountId,
@@ -199,16 +203,16 @@ export function registrarPago(db: Db, id: number, pago: DatosRegistrarPago) {
       .run();
   });
 
-  actualizarEstadoPorSaldo(db, id);
-  return obtenerDeuda(db, id);
+  actualizarEstadoPorSaldo(db, uid, id);
+  return obtenerDeuda(db, uid, id);
 }
 
 /**
  * Anula un pago: elimina el pago y su movimiento. Si la deuda estaba pagada y vuelve a tener
  * saldo, se reactiva.
  */
-export function anularPago(db: Db, id: number, pagoId: number) {
-  buscarDeuda(db, id);
+export function anularPago(db: Db, uid: number, id: number, pagoId: number) {
+  buscarDeuda(db, uid, id);
   const pago = db
     .select()
     .from(debtPayments)
@@ -221,13 +225,13 @@ export function anularPago(db: Db, id: number, pagoId: number) {
     if (pago.transactionId) tx.delete(transactions).where(eq(transactions.id, pago.transactionId)).run();
   });
 
-  actualizarEstadoPorSaldo(db, id);
-  return obtenerDeuda(db, id);
+  actualizarEstadoPorSaldo(db, uid, id);
+  return obtenerDeuda(db, uid, id);
 }
 
 /** Marca la deuda como pagada si el saldo llegó a 0, o la reactiva si volvió a tener saldo. */
-function actualizarEstadoPorSaldo(db: Db, id: number) {
-  const deuda = buscarDeuda(db, id);
+function actualizarEstadoPorSaldo(db: Db, uid: number, id: number) {
+  const deuda = buscarDeuda(db, uid, id);
   const { capital } = totalesPagos(db, id);
   const saldo = deuda.balanceAtTrackingStartCents - capital;
   if (saldo <= 0 && deuda.status === 'active') db.update(debts).set({ status: 'paid' }).where(eq(debts.id, id)).run();
@@ -237,8 +241,8 @@ function actualizarEstadoPorSaldo(db: Db, id: number) {
 /**
  * "¿Y si abono X extra por periodo?": compara la proyección actual con la del abono extra.
  */
-export function simularAbonoExtra(db: Db, id: number, extraCentavos: number) {
-  const deuda = resumirDeuda(db, buscarDeuda(db, id));
+export function simularAbonoExtra(db: Db, uid: number, id: number, extraCentavos: number) {
+  const deuda = resumirDeuda(db, buscarDeuda(db, uid, id));
   const conExtra = proyectarPago({
     saldoCentavos: deuda.balanceCents,
     cuotaCentavos: deuda.installmentCents,
@@ -266,8 +270,8 @@ export function simularAbonoExtra(db: Db, id: number, extraCentavos: number) {
 /**
  * Totales para el dashboard: lo que debo y lo que me deben (solo deudas activas).
  */
-export function totalesDeudas(db: Db) {
-  const activas = listarDeudas(db, { status: 'active' });
+export function totalesDeudas(db: Db, uid: number) {
+  const activas = listarDeudas(db, uid, { status: 'active' });
   const debo = activas.filter((d) => d.direction === 'i_owe');
   return {
     iOweCents: debo.reduce((s, d) => s + d.balanceCents, 0),
@@ -284,8 +288,8 @@ export function totalesDeudas(db: Db) {
  * @param fecha Fecha de referencia (hoy).
  * @param diasTrabajo Días de trabajo ISO (1 = lunes … 7 = domingo).
  */
-export function apartadoParaDeudas(db: Db, fecha: string, diasTrabajo: readonly number[]) {
-  const items = listarDeudas(db, { status: 'active', direction: 'i_owe' })
+export function apartadoParaDeudas(db: Db, uid: number, fecha: string, diasTrabajo: readonly number[]) {
+  const items = listarDeudas(db, uid, { status: 'active', direction: 'i_owe' })
     .filter((d) => d.nextDueDate && d.installmentCents)
     .map((d) => {
       const cuota = Math.min(d.installmentCents as number, d.balanceCents);
