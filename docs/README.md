@@ -1,6 +1,6 @@
 # control-driver-api — documentación
 
-API de Control Driver: Node 24 + Hono + Drizzle + SQLite (WAL), todo dentro de Docker. Base copiada de `financial-control-api`; la documentación general está en [../../docs](../../docs/README.md).
+API de Control Driver: Node 24 + Hono + Drizzle + SQLite (WAL), todo dentro de Docker. Base copiada de `financial-control-api`; la documentación general está en [docs/general](general/README.md).
 
 ## Comandos (siempre en Docker)
 
